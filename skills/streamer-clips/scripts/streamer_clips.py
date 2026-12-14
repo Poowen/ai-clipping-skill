@@ -35,6 +35,9 @@ length; "start"/"end" on a clip override it), "captions": false (no caption box)
 default on: a quick zoom-out in the first half second, a snap zoom with a short shake and a
 synthesized boom on the clip's loudest moment, a whoosh on the open and into the end moment;
 "fx_at" on a clip sets the boom's second, "sfx_volume" its level, default 0.9),
+"voiceover": false (no read-out; default on: the caption, without emoji, read aloud from the
+first frame in a funny stock voice while the clip ducks under it; per clip "voiceover_file" gives
+a ready audio file, otherwise ELEVENLABS_API_KEY is used; "voice_id", "voiceover_volume"),
 "brand_card": false (no sign-off; default on: a 1.6 s card after the end moment with the account
 handle on a coloured pill, a tagline and a synthesized sound logo), "brand": {"handle",
 "tagline" ("{streamer}" is filled in), "kicker", "color", "text_color", "seconds"} (also read
@@ -82,6 +85,12 @@ def probe(path):
     j = json.loads(out)
     s = j["streams"][0]
     return int(s["width"]), int(s["height"]), float(j["format"]["duration"])
+
+
+def probe_audio_len(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                         capture_output=True, text=True).stdout.strip()
+    return float(out or 0)
 
 
 def has_audio(path):
@@ -542,14 +551,13 @@ def still_card(src, maxw, maxh, out):
     from PIL import Image, ImageDraw, ImageFilter
     im = Image.open(src).convert("RGB")
     im.thumbnail((maxw, maxh))
-    b, r = 6, 28
+    b, r = 0, 28                         # no frame: just the picture with rounded corners and a shadow
     card = Image.new("RGBA", (im.width + 2 * b + 40, im.height + 2 * b + 40), (0, 0, 0, 0))
     shadow = Image.new("RGBA", card.size, (0, 0, 0, 0))
     ImageDraw.Draw(shadow).rounded_rectangle([20, 28, card.width - 20, card.height - 12], radius=r, fill=(0, 0, 0, 140))
     card.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(12)))
-    ImageDraw.Draw(card).rounded_rectangle([20, 20, card.width - 20, card.height - 20], radius=r, fill=(255, 255, 255, 255))
     mask = Image.new("L", im.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, im.width - 1, im.height - 1], radius=r - b, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, im.width - 1, im.height - 1], radius=r, fill=255)
     card.paste(im, (20 + b, 20 + b), mask)
     card.save(out)
     return card.size
@@ -670,10 +678,41 @@ def streamer_outro(src, crop, at, secs, out, whoosh=None):
        ["-c:v", "libx264", "-preset", "medium", "-crf", "21", "-c:a", "aac", "-ar", "44100", "-ac", "2", out])
 
 
+# ---------- caption voiceover ----------
+
+VO_VOICE = "BRruTxiLM2nszrcCIpz1"      # ElevenLabs library voice "Goofy Cartoon Kid" (a stock voice, not a clone)
+
+
+def speakable(text):
+    """The caption without emoji, for reading aloud."""
+    out = "".join(ch for ch in text if not is_emoji(ch) and ch not in "\ufe0f\u200d")
+    return " ".join(out.replace(" vs ", " versus ").split())
+
+
+def make_voiceover(text, path, voice=VO_VOICE, model="eleven_v3"):
+    """Read the caption with ElevenLabs' text-to-speech API (needs ELEVENLABS_API_KEY and
+    api.elevenlabs.io reachable). Returns the file, or None when that isn't available."""
+    import urllib.request
+    key = os.environ.get("ELEVENLABS_API_KEY")
+    if not key or not text:
+        return None
+    req = urllib.request.Request("https://api.elevenlabs.io/v1/text-to-speech/%s?output_format=mp3_44100_128" % voice,
+                                 data=json.dumps({"text": text, "model_id": model}).encode("utf-8"),
+                                 headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as fh:
+            fh.write(r.read())
+        return path
+    except Exception as ex:
+        print("voiceover skipped (%s)" % ex, file=sys.stderr)
+        return None
+
+
 # ---------- signature end card (the account's own sign-off) ----------
 
-BRAND_DEFAULTS = {"handle": "@yourhandle", "tagline": "follow for daily {streamer} clips 😭",
-                  "kicker": "clipped by", "color": "#FFE03A", "text_color": "#111111", "seconds": 1.6}
+BRAND_DEFAULTS = {"handle": "@tantfa", "tagline": "follow for daily {streamer} clips 😭",
+                  "kicker": "THANKS FOR WATCHING", "style": "epic", "color": "#FFE03A",
+                  "text_color": "#111111", "seconds": 3.0}
 
 
 def brand_settings(job):
@@ -750,6 +789,21 @@ def brand_card(prev, b, streamer, job, out):
     tmp = tempfile.mkdtemp()
     still, badge, sting = (os.path.join(tmp, n) for n in ("last.png", "badge.png", "sting.wav"))
     sh(["ffmpeg", "-y", "-loglevel", "error", "-sseof", "-0.1", "-i", prev, "-frames:v", "1", "-update", "1", still])
+    if b.get("style", "epic") == "epic":
+        # the 2016-YouTube-style outro: 3D handle slam, rays, flare, sparks, FOLLOW button, drop
+        sys.path.insert(0, HERE)
+        from epic_outro import render_epic_outro
+        tag = (b.get("tagline") or "").replace("{streamer}", streamer or "").strip()
+        tagpng = os.path.join(tmp, "tag.png")
+        if tag:
+            caption_card(tag, job, tagpng)
+        fonts = [b.get("font"), os.path.join(HERE, "..", "..", "ai-clipping-skill", "fonts", "Poppins-ExtraBold.ttf"),
+                 getattr(text_font(job), "path", None)]
+        fp = next((f for f in fonts if f and os.path.exists(f)), None)
+        render_epic_outro(still, out, handle=b["handle"], tagline=tag, kicker=b.get("kicker") or "",
+                          font_path=fp, tagline_png=tagpng if tag else None, secs=float(b.get("seconds", 3.0)))
+        shutil.rmtree(tmp, ignore_errors=True)
+        return
     brand_badge(b, streamer, job, badge)
     secs = float(b.get("seconds", 1.6))
     sfx_sting(sting, secs)
@@ -887,6 +941,32 @@ def render(job_path):
             fc += ";[0:a]volume=1.0[va];[%d:a]volume=%.3f[ba];[va][ba]amix=inputs=2:duration=first:normalize=0[am]" % (mi, vol)
         else:
             fc += ";[%d:a]volume=%.3f[am]" % (mi, vol)
+        vo = None
+        if job.get("voiceover", True) and c.get("voiceover", True) and use_caps:
+            vf = c.get("voiceover_file")
+            if vf and not os.path.isabs(vf):
+                vf = os.path.join(base, vf)
+            if vf and os.path.exists(vf):
+                vo = vf
+            else:
+                vo = make_voiceover(speakable(c.get("caption", "")), os.path.join(tmp, "vo.mp3"),
+                                    voice=job.get("voice_id", VO_VOICE))
+                if vo:
+                    keep = os.path.join(base, "src", "%s-vo.mp3" % c["id"])
+                    shutil.copy(vo, keep)
+                    c["voiceover_file"] = keep
+        if vo:
+            # the caption read aloud from the first frame; the clip and music duck under it
+            vod = min(probe_audio_len(vo), dur - 0.5)
+            vi = sum(1 for x in inputs if x == "-i")
+            inputs += ["-i", vo]
+            fc += (";[am]volume='if(lt(t,%.2f),0.22,1)':eval=frame[amd];[%d:a]loudnorm=I=-11:TP=-1.5,"
+                   "aformat=sample_rates=44100:channel_layouts=stereo,volume=%.2f,atrim=0:%.2f[vo];"
+                   "[amd][vo]amix=inputs=2:duration=first:normalize=0[am2]"
+                   % (vod + 0.15, vi, float(job.get("voiceover_volume", 1.6)), vod))
+            amlabel = "am2"
+        else:
+            amlabel = "am"
         if use_fx:
             # whoosh on the open, boom on the reaction peak
             wh, bo = os.path.join(tmp, "whoosh.wav"), os.path.join(tmp, "boom.wav")
@@ -895,7 +975,7 @@ def render(job_path):
             wi = sum(1 for x in inputs if x == "-i")
             inputs += ["-i", wh, "-i", bo]
             parts = ["[%d:a]volume=0.8[sw]" % wi]
-            mix = "[am][sw]"
+            mix = "[%s][sw]" % amlabel
             n = 2
             if peak is not None:
                 ms = int(peak * 1000)
@@ -904,7 +984,7 @@ def render(job_path):
                 n = 3
             fc += ";" + ";".join(parts) + ";%samix=inputs=%d:duration=first:normalize=0[a]" % (mix, n)
         else:
-            fc += ";[am]anull[a]"
+            fc += ";[%s]anull[a]" % amlabel
         out = os.path.join(outdir, "%s.mp4" % c["id"])
         outro = c.get("outro")
         if outro == "streamer" or (not outro and job.get("streamer_outro")):
