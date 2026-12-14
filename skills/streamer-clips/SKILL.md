@@ -39,15 +39,25 @@ the brief's checks that skill adds.
    a number.
 2. **Download and find the crops:**
    ```bash
-   python3 <skill>/scripts/streamer_clips.py fetch URL [URL ...] --out streamer-clips/<name>
+   python3 <skill>/scripts/streamer_clips.py fetch URL [URL ...] --out streamer-clips/<name> [options]
    ```
    A profile or channel URL takes its newest `--count` videos. Local files work too.
+   Options the user may ask for, in their words:
+   - "make them shorter", "15 seconds": `--max-seconds 15` keeps each clip's most active
+     stretch of that length (by speech energy). Without a number, use 15.
+   - "add one of these videos at the end": put the end videos in a folder and pass
+     `--outros <folder>`. Clip 1 gets the first file, clip 2 the second, and so on.
+     `--mute-outros` drops the end videos' own sound.
+   - "no caption": `--no-captions` (then skip step 4).
+   - "no background sound" or "no music": `--no-music` keeps only the clip's own sound.
+   When a request like "remove caption and background sound" could mean the clips or the end
+   videos, apply it to the clips, and say which you chose.
 3. **Check the crops.** Open `contact-sheet.jpg`. The red box must hold only the real video: no
    blurred border and none of the old clipper caption. If a box includes caption text, or a
    caption is burned into the video, move `"crop": [w, h, x, y]` in `job.json` to exclude it.
    If a clip can't be cropped clean (for example a split-screen with the caption across the
    middle), set `"skip": true` and say so in your reply.
-4. **Write the captions.** Look at a frame or two of each clip and read its title and
+4. **Write the captions** (unless `--no-captions`). Look at a frame or two of each clip and read its title and
    description in `job.json`. Write one caption per clip into `"caption"`: specific to what
    happens in that clip, a little random and funny, lowercase, under about 12 words, ending with
    " 😭🔥". Good: "barber took 'a little off the top' VERY personally 😭🔥". Too generic:
