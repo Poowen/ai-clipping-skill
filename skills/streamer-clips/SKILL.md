@@ -32,7 +32,19 @@ the brief's checks that skill adds.
 
 ## The run
 
-1. **Find the clips.** Search the web for the streamer's own accounts first (their TikTok, their
+1. **Raw footage first.** If the streamer streams on Kick or Twitch, take the moments straight
+   from their newest past broadcast:
+   ```bash
+   python3 <skill>/scripts/streamer_clips.py vod https://kick.com/<name> --out streamer-clips/<name> \
+       --count 4 --max-seconds 15 --fallback <their TikTok or clip links>
+   ```
+   It scans the broadcast's sound for the moments that are loudest against their surroundings
+   (yelling, laughing, a room going off), cuts only those stretches in good quality and writes
+   the same `job.json`. A VOD link works too. If no VOD works (none saved, blocked host), it
+   falls back to the `--fallback` links, so find those as in the next paragraph. Then go on at
+   step 3.
+
+   **Otherwise, find the clips.** Search the web for the streamer's own accounts first (their TikTok, their
    YouTube channel, an official clips account they run or link to), then well-known clip
    channels. Prefer the streamer's own accounts. Pick short, single-moment videos (under about
    90 seconds) where the streamer is talking or reacting. Default 5 clips unless the user names
@@ -97,12 +109,14 @@ the brief's checks that skill adds.
 - YouTube often answers cloud and server machines with a "confirm you're not a bot" page. When
   that happens, tell the user which links failed and ask them to download those clips and give
   you the files; pass the file paths to `fetch` instead of the links. TikTok links usually work.
-- On a network with an allowlist, the downloads need `www.tiktok.com` and TikTok's video hosts
+- On a network with an allowlist, Kick VODs need `kick.com`, `web.kick.com` and Kick's VOD
+  CDN (`d26yk4zpyhjeeq.cloudfront.net`); Twitch needs `www.twitch.tv`, `gql.twitch.tv` and
+  `usher.ttvnw.net` plus its video hosts. Clip downloads need `www.tiktok.com` and TikTok's video hosts
   (for example `v16-webapp-prime.tiktok.com`, `v19-webapp-prime.us.tiktok.com`), plus
   `www.youtube.com` and `*.googlevideo.com` for YouTube.
 
 ## Requirements
 
-Python 3.9+, ffmpeg, and `pip install yt-dlp pillow numpy`. Captions use the bundled TikTok Sans
+Python 3.9+, ffmpeg, and `pip install yt-dlp pillow numpy` (plus `curl_cffi` for Kick). Captions use the bundled TikTok Sans
 (`fonts/TikTokSans.ttf`, SIL Open Font License) and the system's color emoji font (Noto Color
 Emoji, Apple Color Emoji or Segoe UI Emoji); `"font"` in `job.json` picks another font.
