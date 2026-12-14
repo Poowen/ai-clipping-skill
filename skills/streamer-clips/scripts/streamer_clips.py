@@ -29,7 +29,7 @@ job.json fields per clip (edit freely before render):
 Options in job.json: "max_seconds" (shorten each clip to its most active stretch of this
 length; "start"/"end" on a clip override it), "captions": false (no caption box),
 "music": false (no background track, the clip's own sound only), "video_zoom" (punch-in on wide
-footage, default 1.3), "video_max_height" (default 1000), "video_offset" (extra px above the clip, default 80), "still": false (no still),
+footage, default 1.3), "caption_top" (px from the top to the caption, default 250), "video_max_height" (default 920), "video_offset" (extra px above the clip, default 80), "still": false (no still),
 "still_width" / "still_height" (the still's box, default 420 x 300: small, under the clip).
 The caption and background track cover only the clip; the outro plays clean, with its own sound, "outro_sound": false (mute the
 outros), "music_volume" (default 0.25), "font" (a .ttf/.otf path; default the
@@ -44,8 +44,8 @@ import argparse, glob, json, os, shutil, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 1080, 1920
 SAFE_BOTTOM = 1640           # TikTok's caption, buttons and nav bar cover the area below this
-CAPTION_TOP = 170            # below TikTok's top tabs
-VIDEO_MAX_H = 1000          # the clip itself stays the main element
+CAPTION_TOP = 250            # well below TikTok's top tabs
+VIDEO_MAX_H = 920           # the clip itself stays the main element
 VIDEO_OFFSET = 80           # extra space between the caption and the clip, so the clip sits a bit lower
 
 
@@ -398,9 +398,10 @@ def render(job_path):
         else:
             dur = full - start
         c["used"] = [round(start, 2), round(start + dur, 2)]
+        cap_top = int(job.get("caption_top", CAPTION_TOP))
         if use_caps:
             cap_h = caption_card(c["caption"], job, os.path.join(tmp, "cap.png"))
-            vtop = CAPTION_TOP + cap_h + 20
+            vtop = cap_top + cap_h + 20
         else:
             Image.new("RGBA", (2, 2), (0, 0, 0, 0)).save(os.path.join(tmp, "cap.png"))
             vtop = 260
@@ -420,10 +421,10 @@ def render(job_path):
         inputs = ["-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", src, "-i", os.path.join(tmp, "cap.png")]
         fc = ("[0:v]%s,split[a1][a2];[a1]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
               "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,crop=%d:%d,setsar=1[fg];"
-              "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]" % (crop, W, H, W, H, sw, vh, vw, vh, vtop, CAPTION_TOP))
+              "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]" % (crop, W, H, W, H, sw, vh, vw, vh, vtop, cap_top))
         last = "b2"
         sid = c.get("still_from") or c["id"]
-        if room > 160 and sid in byid and job.get("still", True):
+        if room > 140 and sid in byid and job.get("still", True):
             s = byid[sid]
             ssrc = s["file"] if os.path.isabs(s["file"]) else os.path.join(base, s["file"])
             sw, shh, sx, sy = s["crop"]
