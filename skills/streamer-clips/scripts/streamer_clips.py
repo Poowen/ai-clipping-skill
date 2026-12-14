@@ -34,7 +34,11 @@ length; "start"/"end" on a clip override it), "captions": false (no caption box)
 "music": false (no background track, the clip's own sound only), "fx": false (no edit effects;
 default on: a quick zoom-out in the first half second, a snap zoom with a short shake and a
 synthesized boom on the clip's loudest moment, a whoosh on the open and into the end moment;
-"fx_at" on a clip sets the boom's second, "sfx_volume" its level, default 0.9), "video_zoom" (punch-in on wide
+"fx_at" on a clip sets the boom's second, "sfx_volume" its level, default 0.9),
+"brand_card": false (no sign-off; default on: a 1.6 s card after the end moment with the account
+handle on a coloured pill, a tagline and a synthesized sound logo), "brand": {"handle",
+"tagline" ("{streamer}" is filled in), "kicker", "color", "text_color", "seconds"} (also read
+from ~/.streamer-clips-brand.json, so the handle is set once), "streamer" (name on the card), "video_zoom" (punch-in on wide
 footage, default 1.3), "caption_top" (px from the top to the caption, default 340), "video_max_height" (default 700),
 "video_grow_height" (default 860: a tall clip grows up to this before it is trimmed), "max_trim" (default 0.2: the most
 of a clip's height that may be cut; past it the clip is narrowed over the blurred background instead, so the action
@@ -666,6 +670,99 @@ def streamer_outro(src, crop, at, secs, out, whoosh=None):
        ["-c:v", "libx264", "-preset", "medium", "-crf", "21", "-c:a", "aac", "-ar", "44100", "-ac", "2", out])
 
 
+# ---------- signature end card (the account's own sign-off) ----------
+
+BRAND_DEFAULTS = {"handle": "@yourhandle", "tagline": "follow for daily {streamer} clips 😭",
+                  "kicker": "clipped by", "color": "#FFE03A", "text_color": "#111111", "seconds": 1.6}
+
+
+def brand_settings(job):
+    """The sign-off settings: job.json "brand" over ~/.streamer-clips-brand.json over defaults,
+    so the handle is set once per machine and every run picks it up."""
+    b = dict(BRAND_DEFAULTS)
+    home = os.path.join(os.path.expanduser("~"), ".streamer-clips-brand.json")
+    if os.path.exists(home):
+        try:
+            with open(home, encoding="utf-8") as fh:
+                b.update(json.load(fh))
+        except ValueError:
+            pass
+    if isinstance(job.get("brand"), dict):
+        b.update(job["brand"])
+    return b
+
+
+def brand_badge(b, streamer, job, out):
+    """The card's graphics on a transparent 1080x1920 sheet: a small kicker, the handle on a
+    bold coloured pill, and the tagline in the same caption style as the clip."""
+    from PIL import Image, ImageDraw, ImageFont
+    sheet = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sheet)
+    base = text_font(job)
+    path = getattr(base, "path", None)
+    def font(size):
+        return ImageFont.truetype(path, size) if path else ImageFont.load_default(size=size)
+    def hexrgb(h):
+        h = h.lstrip("#")
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) + (255,)
+    handle = b["handle"]
+    f = font(110)
+    while d.textlength(handle, font=f) > W - 220 and f.size > 50:
+        f = font(f.size - 6)
+    tw = d.textlength(handle, font=f)
+    pw, ph = int(tw + 120), int(f.size * 1.55)
+    px, py = (W - pw) // 2, 820
+    d.rounded_rectangle([px + 10, py + 14, px + pw + 10, py + ph + 14], radius=ph // 2, fill=(0, 0, 0, 150))
+    d.rounded_rectangle([px, py, px + pw, py + ph], radius=ph // 2, fill=hexrgb(b["color"]))
+    d.text((W // 2, py + ph // 2), handle, font=f, fill=hexrgb(b["text_color"]), anchor="mm")
+    if b.get("kicker"):
+        fk = font(46)
+        d.text((W // 2, py - 48), b["kicker"].upper(), font=fk, fill=(255, 255, 255, 235), anchor="mm",
+               stroke_width=3, stroke_fill=(0, 0, 0, 200))
+    tag = (b.get("tagline") or "").replace("{streamer}", streamer or "").strip()
+    if tag:
+        tmp = out + ".tag.png"
+        caption_card(tag, job, tmp)
+        t = Image.open(tmp).convert("RGBA")
+        sheet.alpha_composite(t, (0, py + ph + 40))
+        os.remove(tmp)
+    sheet.save(out)
+
+
+def sfx_sting(out, secs):
+    """The account's sound logo: a quick rising three-note pluck into a bright held note, over a
+    soft whoosh. Synthesized, so it is the account's own."""
+    notes = [(0.00, 659.25), (0.09, 830.61), (0.18, 987.77), (0.27, 1318.51)]
+    expr = "+".join("%s*sin(2*PI*%.2f*(t-%.2f))*exp(-%s*(t-%.2f))*gte(t,%.2f)"
+                    % ("0.55" if i < 3 else "0.7", f, t0, "9" if i < 3 else "3.2", t0, t0)
+                    for i, (t0, f) in enumerate(notes))
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "aevalsrc='%s':s=44100:d=%.2f" % (expr, secs),
+        "-f", "lavfi", "-i", "anoisesrc=d=0.35:c=pink:a=0.5",
+        "-filter_complex", "[0:a]aecho=0.8:0.6:70:0.3,volume=0.8[n];[1:a]highpass=f=500,lowpass=f=5000,"
+        "afade=t=in:d=0.25:curve=exp,afade=t=out:st=0.25:d=0.1,volume=0.5[w];"
+        "[n][w]amix=inputs=2:duration=first:normalize=0,afade=t=out:st=%.2f:d=0.25" % max(0, secs - 0.25),
+        "-ac", "2", out])
+
+
+def brand_card(prev, b, streamer, job, out):
+    """The sign-off clip: the last frame before it, blurred and darkened, with the badge
+    bouncing in from below and the sound logo."""
+    tmp = tempfile.mkdtemp()
+    still, badge, sting = (os.path.join(tmp, n) for n in ("last.png", "badge.png", "sting.wav"))
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-sseof", "-0.1", "-i", prev, "-frames:v", "1", "-update", "1", still])
+    brand_badge(b, streamer, job, badge)
+    secs = float(b.get("seconds", 1.6))
+    sfx_sting(sting, secs)
+    fc = ("[0:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,boxblur=25:2,eq=brightness=-0.25,"
+          "setsar=1,fps=30[bg];[1:v]format=rgba,fade=t=in:st=0:d=0.12:alpha=1[bd];"
+          "[bg][bd]overlay=0:'320*exp(-7*t)*cos(15*t)':eval=frame,format=yuv420p[v]" % (W, H, W, H))
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-t", "%.2f" % secs, "-i", still,
+        "-loop", "1", "-t", "%.2f" % secs, "-i", badge, "-i", sting, "-filter_complex", fc,
+        "-map", "[v]", "-map", "2:a", "-t", "%.2f" % secs, "-c:v", "libx264", "-preset", "medium", "-crf", "21",
+        "-c:a", "aac", "-ar", "44100", "-ac", "2", out])
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
 def append_outro(main, outro, out, keep_sound=True):
     """Scale the outro to 1080x1920 (cropping, never stretching) and play it after the clip."""
     _, _, od = probe(outro)
@@ -829,13 +926,26 @@ def render(job_path):
                 wh2 = os.path.join(tmp, "whoosh2.wav")
                 sfx_whoosh(wh2)
             streamer_outro(osrc, pick["crop"], oat, secs, outro, whoosh=wh2)
-        main = os.path.join(tmp, "main.mp4") if outro else out
+        main = os.path.join(tmp, "main.mp4") if (outro or (job.get("brand_card", True) and c.get("brand_card", True))) else out
         sh(["ffmpeg", "-y", "-loglevel", "error"] + inputs + ["-filter_complex", fc, "-map", "[%s]" % last,
             "-map", "[a]", "-r", "30", "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "160k", "-movflags", "+faststart", "-shortest", main])
+        use_brand = job.get("brand_card", True) and c.get("brand_card", True)
         if outro:
-            append_outro(main, outro if os.path.isabs(outro) else os.path.join(base, outro), out,
+            joined = os.path.join(tmp, "joined.mp4") if use_brand else out
+            append_outro(main, outro if os.path.isabs(outro) else os.path.join(base, outro), joined,
                          keep_sound=job.get("outro_sound", True))
+        else:
+            joined = main
+        if use_brand:
+            # the account's sign-off after everything else
+            card = os.path.join(tmp, "brand.mp4")
+            streamer = job.get("streamer") or c.get("uploader") or ""
+            brand_card(joined, brand_settings(job), streamer, job, card)
+            if joined == out:
+                os.replace(out, os.path.join(tmp, "nobrand.mp4"))
+                joined = os.path.join(tmp, "nobrand.mp4")
+            append_outro(joined, card, out, keep_sound=True)
         shutil.rmtree(tmp, ignore_errors=True)
         done.append(out)
         print("ok  " + out)
@@ -866,13 +976,33 @@ def main():
         if name == "vod":
             p.add_argument("--fallback", nargs="*", default=[],
                            help="clip links (e.g. the streamer's TikTok) used when no VOD works")
+    p = sub.add_parser("brand", help="save the account's sign-off settings once for every run")
+    p.add_argument("--handle")
+    p.add_argument("--tagline")
+    p.add_argument("--kicker")
+    p.add_argument("--color")
+    p.add_argument("--text-color")
     p = sub.add_parser("render")
     p.add_argument("job")
     a = ap.parse_args()
     opts = {}
-    if a.cmd != "render":
+    if a.cmd not in ("render", "brand"):
         opts = {"max_seconds": a.max_seconds, "outros": a.outros, "mute_outros": a.mute_outros,
                 "no_captions": a.no_captions, "no_music": a.no_music, "no_outro": a.no_outro}
+    if a.cmd == "brand":
+        home = os.path.join(os.path.expanduser("~"), ".streamer-clips-brand.json")
+        cur = {}
+        if os.path.exists(home):
+            with open(home, encoding="utf-8") as fh:
+                cur = json.load(fh)
+        for k in ("handle", "tagline", "kicker", "color", "text_color"):
+            v = getattr(a, k)
+            if v is not None:
+                cur[k] = v
+        with open(home, "w", encoding="utf-8") as fh:
+            json.dump(cur, fh, indent=2, ensure_ascii=False)
+        print("saved %s: %s" % (home, json.dumps(cur, ensure_ascii=False)))
+        return
     if a.cmd == "vod":
         if not shutil.which("yt-dlp"):
             die("yt-dlp is missing: pip install yt-dlp")

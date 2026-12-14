@@ -123,6 +123,13 @@ the brief's checks that skill adds.
    synthesized by the script, so they carry no rights; don't swap in ripped meme sounds. If
    the boom lands on the wrong beat, set `"fx_at"` (seconds into the clip) on that clip;
    `"fx": false` turns the effects off.
+   Every clip ends with the account's sign-off: a 1.6 second card after the end moment with
+   the handle on a coloured pill, "clipped by" above it, a tagline under it and a short
+   synthesized sound logo. Set the handle once with
+   `python3 <skill>/scripts/streamer_clips.py brand --handle @theirhandle` (also `--tagline`,
+   `--color "#RRGGBB"`, `--kicker`); until then it shows `@yourhandle`, so ask the user for
+   their handle on the first run. `"brand_card": false` in `job.json` leaves it off; set
+   `"streamer"` to the name the tagline should use.
    Each clip's still comes from a different clip of the same streamer in the job
    (`"still_from"`, `"still_at"` change which frame).
 6. **Check one result** (grab a frame at about 6 seconds, and one from the last 2 seconds to see
