@@ -44,7 +44,11 @@ the brief's checks that skill adds.
    "offline" rerun, a 24/7 marathon over 8 hours, no sound, a failed download), it goes back
    through older broadcasts until one works. Only when the streamer has no usable broadcast at
    all does it use the `--fallback` links (find those as in the next paragraph). Then go on at
-   step 3.
+   step 3. Look at a few frames of every moment: if one is the streamer watching someone
+   else's video (a react segment), a loading screen or dead air, set `"skip": true` and get
+   another by running `vod` again with a higher `--count` or on an older broadcast. In the
+   captions, only name the streamer for what he visibly does; when someone else does the
+   thing, say so ("Marlon's Boy Went ...").
 
    **Otherwise, find the clips.** Search the web for the streamer's own accounts first (their TikTok, their
    YouTube channel, an official clips account they run or link to), then well-known clip
