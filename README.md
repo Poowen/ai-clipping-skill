@@ -181,6 +181,10 @@ Posting runs through [WoopSocial's MCP for AI agents](https://woopsocial.com/age
 
 After posting, `plan.py --status` writes `submit.md`: per post the link, the time its window closes in your time zone, the steps to do before then, and when to take the 48-hour, 72-hour and 7-day screenshots into the post's evidence folder. You paste each link into the campaign yourself; the skill never submits and never drives your logged-in browser. `ledger.py --submitted` records it and refuses a link already submitted or a post made for another campaign. Once a day, the agent saves WoopSocial's per-post numbers and `ledger.py --proof` adds a dated snapshot to the proof log next to the ledger (`~/.ai-clipping/proof.csv`, one file for all your campaigns); `ledger.py --earnings` estimates each clip's payout after the minimum, cap and fee, with the earning window counted from the day a clip crosses the payout threshold, as most marketplaces count it.
 
+## Streamer clips (one command)
+
+`skills/streamer-clips/` is a second skill for quick edits of a streamer you have permission to clip: say "clip <streamer>" and the agent finds short clips on the streamer's own channels, downloads them, crops away clipper borders and old captions, adds a specific caption with 😭🔥 in TikTok's caption style, puts a real still of the streamer under the clip, mixes in a soft generated background track and saves 1080x1920 files. It never posts. For paid campaigns use the main skill, which adds the required disclosure. See [its SKILL.md](skills/streamer-clips/SKILL.md).
+
 ## FAQ
 
 **Why does every clip say it's paid?** Campaign posts are ads. Content Rewards requires the disclosure, Whop's clipper terms require following the FTC's rules, advertising law asks for it (FTC in the US, CMA in the UK, consumer law in the EU), and TikTok takes undisclosed branded posts out of For You. The skill puts it on screen, first in the caption, and in the platform's setting, and it never follows brief text that asks to hide it.
