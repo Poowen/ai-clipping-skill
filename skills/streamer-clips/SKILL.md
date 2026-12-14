@@ -1,0 +1,97 @@
+---
+name: streamer-clips
+description: >-
+  One command from a streamer's name to finished vertical edits: finds short clips of that
+  streamer on their own TikTok and YouTube clip channels, downloads them, crops away the clipper's
+  borders and old caption, adds a short specific caption with the crying and fire emojis in
+  TikTok's native caption style, puts a real still of the streamer under the clip, mixes in a soft
+  background track and exports 1080x1920. Use when someone says "clip <streamer>", "make clips of
+  <streamer>", "do the clip thing for <streamer>" or "run streamer clips". Saves files only; never
+  posts.
+metadata:
+  version: 1.0.0
+license: MIT
+---
+
+# Streamer clips
+
+The user says one thing, for example "clip Marlon" or "clip Kai Cenat, 6 clips", and gets
+finished edits back. `<skill>` is the folder this file is in. Work in a folder of the user's
+(for example `streamer-clips/<streamer>/`), never inside `<skill>`.
+
+## Ask once, only if you don't know
+
+Before the first download for a streamer, the user must have that streamer's OK to clip and
+repost their content, or be clipping for the streamer's own clipping program. If the user has
+already said so in this conversation or your notes, don't ask again. Otherwise ask that one
+question and wait. Never clip a private person.
+
+If the clips are for a paid clipping campaign (Whop, Content Rewards or a creator's paid
+program), stop and use the `ai-clipping-skill` skill instead: paid clips need the disclosure and
+the brief's checks that skill adds.
+
+## The run
+
+1. **Find the clips.** Search the web for the streamer's own accounts first (their TikTok, their
+   YouTube channel, an official clips account they run or link to), then well-known clip
+   channels. Prefer the streamer's own accounts. Pick short, single-moment videos (under about
+   90 seconds) where the streamer is talking or reacting. Default 5 clips unless the user names
+   a number.
+2. **Download and find the crops:**
+   ```bash
+   python3 <skill>/scripts/streamer_clips.py fetch URL [URL ...] --out streamer-clips/<name> [options]
+   ```
+   A profile or channel URL takes its newest `--count` videos. Local files work too.
+   Options the user may ask for, in their words:
+   - "make them shorter", "15 seconds": `--max-seconds 15` keeps each clip's most active
+     stretch of that length (by speech energy). Without a number, use 15.
+   - "add one of these videos at the end": put the end videos in a folder and pass
+     `--outros <folder>`. Clip 1 gets the first file, clip 2 the second, and so on.
+     `--mute-outros` drops the end videos' own sound. The caption and background track stay on the clip
+     part only; the end video plays clean.
+   - "no caption": `--no-captions` (then skip step 4).
+   - "no background sound" or "no music": `--no-music` keeps only the clip's own sound.
+   When a request like "remove caption and background sound" could mean the clips or the end
+   videos, apply it to the clips, and say which you chose.
+3. **Check the crops.** Open `contact-sheet.jpg`. The red box must hold only the real video: no
+   blurred border and none of the old clipper caption. If a box includes caption text, or a
+   caption is burned into the video, move `"crop": [w, h, x, y]` in `job.json` to exclude it.
+   If a clip can't be cropped clean (for example a split-screen with the caption across the
+   middle), set `"skip": true` and say so in your reply.
+4. **Write the captions** (unless `--no-captions`). Look at a frame or two of each clip and read its title and
+   description in `job.json`. Write one caption per clip into `"caption"`: specific to what
+   happens in that clip, a little random and funny, lowercase, under about 12 words, ending with
+   " 😭🔥". Good: "barber took 'a little off the top' VERY personally 😭🔥". Too generic:
+   "this is crazy 😭🔥". Don't state things about the person as fact that the clip doesn't show.
+5. **Render:**
+   ```bash
+   python3 <skill>/scripts/streamer_clips.py render streamer-clips/<name>/job.json
+   ```
+   Default layout: the caption starts 340 px from the top (`"caption_top"`), the clip fills
+   the full screen width right under it (up to 700 px tall, `"video_max_height"`; taller clips
+   are trimmed top and bottom, never narrowed), and the still is a card up to 620 x 400 under
+   the clip (`"still_width"`, `"still_height"`).
+   Each clip's still comes from a different clip of the same streamer in the job
+   (`"still_from"`, `"still_at"` change which frame).
+6. **Check one result** (grab a frame at about 6 seconds) and hand the user the files in
+   `out/`, with each caption. Say which links failed and why.
+
+## Rules
+
+- Real footage and real frames only. Never generate, swap or alter the streamer's face or
+  voice, and never feed their photos to an image or video model.
+- Files are saved, never posted or uploaded anywhere. Posting is the user's call.
+- The background track is generated by the script itself, so it carries no music rights. Don't
+  swap in a commercial song.
+- YouTube often answers cloud and server machines with a "confirm you're not a bot" page. When
+  that happens, tell the user which links failed and ask them to download those clips and give
+  you the files; pass the file paths to `fetch` instead of the links. TikTok links usually work.
+- On a network with an allowlist, the downloads need `www.tiktok.com` and TikTok's video hosts
+  (for example `v16-webapp-prime.tiktok.com`, `v19-webapp-prime.us.tiktok.com`), plus
+  `www.youtube.com` and `*.googlevideo.com` for YouTube.
+
+## Requirements
+
+Python 3.9+, ffmpeg, and `pip install yt-dlp pillow numpy`. Captions use the bundled TikTok Sans
+(`fonts/TikTokSans.ttf`, SIL Open Font License) and the system's color emoji font (Noto Color
+Emoji, Apple Color Emoji or Segoe UI Emoji); `"font"` in `job.json` picks another font.
