@@ -161,10 +161,10 @@ def energy_track(path, step=0.5):
     return np.sqrt(np.mean(a[:k * n].reshape(k, n) ** 2, axis=1)) if k else np.zeros(0)
 
 
-def pick_moments(e, count, length, step=0.5, skip_start=120, skip_end=30, gap=90):
+def pick_moments(e, count, length, step=0.5, skip_start=120, skip_end=30, gap=600):
     """Start times of the `count` best `length`-second windows: the stretches that are loudest
     compared with the stream's level around them (yelling, laughing, a crowd going off),
-    at least `gap` seconds apart."""
+    at least `gap` seconds apart, so the moments are different scenes."""
     import numpy as np
     n = max(1, int(length / step))
     if len(e) <= n:
@@ -215,49 +215,79 @@ def hls_section(m3u8, start, length, dst):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
-def fetch_vods(urls, out, count, length, max_height=1080):
-    """Best moments straight from the streamer's own past broadcasts: list the newest VOD (or use
-    the VOD link given), scan a low-quality copy's audio for the loudest moments, then fetch only
-    those stretches in good quality."""
+def vod_moments(vod, out, count, length, max_height):
+    """Scan one VOD and cut its `count` best moments. Raises when the VOD can't be used."""
+    info = ytdlp_json(vod)
+    fmts = [f for f in info.get("formats", []) if f.get("vcodec") != "none" and f.get("height")]
+    if not fmts:
+        raise RuntimeError("no video formats")
+    audio = [f for f in info.get("formats", []) if f.get("vcodec") == "none" and f.get("acodec") not in (None, "none")]
+    low = min(audio, key=lambda f: f.get("tbr") or 0) if audio else min(fmts, key=lambda f: f["height"])
+    good = max([f for f in fmts if f["height"] <= max_height] or fmts, key=lambda f: (f["height"], f.get("tbr") or 0))
+    tmp = tempfile.mkdtemp()
+    try:
+        lowf = os.path.join(tmp, "low." + (low.get("ext") or "mp4"))
+        print("scanning %s (%s, %d min) ..." % (info.get("title") or vod, info.get("uploader") or "",
+                                                int((info.get("duration") or 0) / 60)))
+        sh(["yt-dlp", "-q", "--no-warnings", "-N", "8", "-f", low["format_id"], "-o", lowf, vod])
+        e = energy_track(lowf)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if len(e) < 2 * 60 or float(e.max()) < 50:          # under a minute of sound, or silent
+        raise RuntimeError("no usable sound to find moments in")
+    starts = pick_moments(e, count, length)
+    vid = str(info.get("id"))
+    clips = []
+    for st in starts:
+        cid = "%s-%d" % (vid[:12], int(st))
+        dst = os.path.abspath(os.path.join(out, "src", cid + ".mp4"))
+        hls_section(good["url"], st, length, dst)
+        hms = "%d:%02d:%02d" % (st // 3600, st % 3600 // 60, st % 60)
+        clips.append({"id": cid, "file": dst, "title": "%s @ %s" % (info.get("title") or "", hms),
+                      "description": "", "uploader": info.get("uploader") or "",
+                      "date": info.get("upload_date") or "", "url": vod, "vod_at": round(st, 1)})
+        print("  moment at %s -> %s" % (hms, dst))
+    return clips
+
+
+def fetch_vods(urls, out, count, length, max_height=1080, max_hours=8, max_vods=20):
+    """Best moments straight from the streamer's own past broadcasts. A channel link walks back
+    from the newest broadcast through older ones until one works (skipping "offline" reruns,
+    very short streams and 24/7 marathons over max_hours); a VOD link is used as it is. Each
+    VOD's audio is scanned in low quality and only the best stretches are fetched in good
+    quality."""
     os.makedirs(os.path.join(out, "src"), exist_ok=True)
     clips, failed = [], []
     for u in urls:
-        try:
-            page = vod_page(u)
-            if page != u or "/videos?" in page or page.rstrip("/").endswith("/videos"):
-                lst = ytdlp_json(page, flat=True, end=3)
-                ents = [x for x in (lst.get("entries") or []) if x and x.get("url")]
-                if not ents:
-                    raise RuntimeError("no past broadcasts on " + page)
-                vod = ents[0]["url"].split("#")[0]
-            else:
-                vod = u
-            info = ytdlp_json(vod)
-            fmts = [f for f in info.get("formats", []) if f.get("vcodec") != "none" and f.get("height")]
-            if not fmts:
-                raise RuntimeError("no video formats")
-            low = min(fmts, key=lambda f: f["height"])
-            good = max([f for f in fmts if f["height"] <= max_height] or fmts, key=lambda f: (f["height"], f.get("tbr") or 0))
-            tmp = tempfile.mkdtemp()
-            lowf = os.path.join(tmp, "low.mp4")
-            print("scanning %s (%s, %d min) ..." % (info.get("title") or vod, info.get("uploader") or "",
-                                                    int((info.get("duration") or 0) / 60)))
-            sh(["yt-dlp", "-q", "--no-warnings", "-N", "8", "-f", low["format_id"], "-o", lowf, vod])
-            starts = pick_moments(energy_track(lowf), count, length)
-            shutil.rmtree(tmp, ignore_errors=True)
-            vid = str(info.get("id"))
-            for st in starts:
-                cid = "%s-%d" % (vid[:12], int(st))
-                dst = os.path.abspath(os.path.join(out, "src", cid + ".mp4"))
-                hls_section(good["url"], st, length, dst)
-                hms = "%d:%02d:%02d" % (st // 3600, st % 3600 // 60, st % 60)
-                clips.append({"id": cid, "file": dst, "title": "%s @ %s" % (info.get("title") or "", hms),
-                              "description": "", "uploader": info.get("uploader") or "",
-                              "date": info.get("upload_date") or "", "url": vod, "vod_at": round(st, 1)})
-                print("  moment at %s -> %s" % (hms, dst))
-        except Exception as ex:
+        page = vod_page(u)
+        if page != u or "/videos?" in page or page.rstrip("/").endswith("/videos"):
+            try:
+                lst = ytdlp_json(page, flat=True, end=max_vods)
+            except Exception as ex:
+                failed.append(u)
+                print("could not list VODs on %s: %s" % (page, ex), file=sys.stderr)
+                continue
+            ents = [x for x in (lst.get("entries") or []) if x and x.get("url")]
+            ok = [x for x in ents if "offline" not in (x.get("title") or "").lower()
+                  and 600 <= (x.get("duration") or 3600) <= max_hours * 3600]
+            vods = [x["url"].split("#")[0] for x in ok]
+            if not vods:
+                failed.append(u)
+                print("no usable past broadcasts on %s (of %d listed)" % (page, len(ents)), file=sys.stderr)
+                continue
+        else:
+            vods = [u]
+        got = []
+        for vod in vods:
+            try:
+                got = vod_moments(vod, out, count, length, max_height)
+                break
+            except Exception as ex:
+                print("could not use VOD %s: %s; trying an older one" % (vod, ex), file=sys.stderr)
+        if got:
+            clips += got
+        else:
             failed.append(u)
-            print("could not use VOD %s: %s" % (u, ex), file=sys.stderr)
     return clips, failed
 
 # ---------- fetch ----------
@@ -296,7 +326,11 @@ def fetch(urls, out, count, opts=None, clips=None):
     if not clips:
         die("nothing downloaded")
     for c in clips:
-        c["crop"] = detect_crop(c["file"])
+        if "vod_at" in c:
+            w, h, _ = probe(c["file"])
+            c["crop"] = [w, h, 0, 0]       # raw stream: no clipper borders to remove
+        else:
+            c["crop"] = detect_crop(c["file"])
         c["caption"] = ""
     for i, c in enumerate(clips):
         c["still_from"] = clips[(i + 1) % len(clips)]["id"] if len(clips) > 1 else c["id"]

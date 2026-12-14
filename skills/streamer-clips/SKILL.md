@@ -40,8 +40,10 @@ the brief's checks that skill adds.
    ```
    It scans the broadcast's sound for the moments that are loudest against their surroundings
    (yelling, laughing, a room going off), cuts only those stretches in good quality and writes
-   the same `job.json`. A VOD link works too. If no VOD works (none saved, blocked host), it
-   falls back to the `--fallback` links, so find those as in the next paragraph. Then go on at
+   the same `job.json`. A VOD link works too. If the newest broadcast can't be used (an
+   "offline" rerun, a 24/7 marathon over 8 hours, no sound, a failed download), it goes back
+   through older broadcasts until one works. Only when the streamer has no usable broadcast at
+   all does it use the `--fallback` links (find those as in the next paragraph). Then go on at
    step 3.
 
    **Otherwise, find the clips.** Search the web for the streamer's own accounts first (their TikTok, their
@@ -77,11 +79,15 @@ the brief's checks that skill adds.
    middle), set `"skip": true` and say so in your reply.
 4. **Write the captions** (unless `--no-captions`). Look at a frame or two of each clip and read its title and
    description in `job.json`. Write one caption per clip into `"caption"`: specific to what
-   happens in that clip, wild and out of pocket (unhinged comparisons, absurd exaggeration,
-   chaotic narrator energy), lowercase, under about 14 words, ending with " 😭🔥".
-   Good: "barber took 'a little off the top' as a personal vendetta 😭🔥", "bro swung like
-   the gloves were on backwards and his rent was due 😭🔥". Too generic: "this is crazy 😭🔥".
-   Too tame: "he went to the gym 😭🔥". Keep it a roast of the moment, never slurs, sexual
+   happens in that clip, but as unhinged and random as you can make it: way out of pocket,
+   absurd comparisons nobody saw coming, fake lore, chaotic narrator energy, a hard left turn
+   halfway through. Lowercase, under about 16 words, ending with " 😭🔥". Start from one
+   concrete thing in the clip (an action, an object, a face someone makes) and take it
+   somewhere ridiculous. Good: "barber took 'a little off the top' as a personal vendetta 😭🔥",
+   "bro swung like the gloves were on backwards and his rent was due 😭🔥", "he's been
+   playing gta for 3 days and the gta is now playing him 😭🔥". Too generic: "this is crazy 😭🔥".
+   Too tame: "he went to the gym 😭🔥". Write all the captions in a batch fresh: no two with
+   the same joke shape. Keep it a roast of the moment, never slurs, sexual
    remarks or attacks on anyone's looks, race or body, and don't state things about anyone as
    fact that the clip doesn't show.
 5. **Render:**
