@@ -183,7 +183,7 @@ After posting, `plan.py --status` writes `submit.md`: per post the link, the tim
 
 ## Streamer clips (one command)
 
-`skills/streamer-clips/` is a second skill for quick edits of a streamer you have permission to clip: say "clip <streamer>" and the agent finds short clips on the streamer's own channels, downloads them, crops away clipper borders and old captions, adds a specific caption with 😭🔥 in TikTok's caption style, puts a real still of the streamer under the clip, mixes in a soft generated background track and saves 1080x1920 files. It never posts. For paid campaigns use the main skill, which adds the required disclosure. See [its SKILL.md](skills/streamer-clips/SKILL.md).
+`skills/streamer-clips/` is a second skill for quick edits of a streamer you have permission to clip: say "clip <streamer>" and the agent finds short clips on the streamer's own channels, downloads them, crops away clipper borders and old captions, adds a clip-page style headline caption (who, how they reacted, what caused it, then 😭 or 💀) in TikTok's caption style, puts a real still of the streamer under the clip, mixes in a soft generated background track and saves 1080x1920 files. It never posts. For paid campaigns use the main skill, which adds the required disclosure. See [its SKILL.md](skills/streamer-clips/SKILL.md).
 
 ## FAQ
 

@@ -22,6 +22,7 @@ render: for every clip in job.json that has a caption, writes DIR/out/<id>.mp4 a
 
 job.json fields per clip (edit freely before render):
   "id", "file", "title", "caption", "crop": [w, h, x, y] in source pixels,
+  "post_caption": the text to post under the video (saved to out/captions.txt),
   "still_from": id of the clip whose frame becomes the still (default: the next clip),
   "still_at": seconds into that clip (default 5), "skip": true to leave a clip out.
   "start" / "end": seconds to use from the source (default: the whole clip, or see max_seconds),
@@ -758,6 +759,12 @@ def render(job_path):
         shutil.rmtree(tmp, ignore_errors=True)
         done.append(out)
         print("ok  " + out)
+    posts = [(c["id"], c.get("post_caption") or c.get("caption") or "") for c in job["clips"]
+             if not c.get("skip") and os.path.join(outdir, "%s.mp4" % c["id"]) in done]
+    if posts:
+        with open(os.path.join(outdir, "captions.txt"), "w", encoding="utf-8") as fh:
+            for cid, text in posts:
+                fh.write("%s.mp4\n%s\n\n" % (cid, text))
     print("%d clip(s) rendered in %s. Nothing was posted." % (len(done), outdir))
     return done
 

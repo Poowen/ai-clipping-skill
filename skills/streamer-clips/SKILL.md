@@ -1,15 +1,15 @@
 ---
 name: streamer-clips
 description: >-
-  One command from a streamer's name to finished vertical edits: finds short clips of that
-  streamer on their own TikTok and YouTube clip channels, downloads them, crops away the clipper's
-  borders and old caption, adds a short specific caption with the crying and fire emojis in
-  TikTok's native caption style, puts a real still of the streamer under the clip, mixes in a soft
-  background track and exports 1080x1920. Use when someone says "clip <streamer>", "make clips of
-  <streamer>", "do the clip thing for <streamer>" or "run streamer clips". Saves files only; never
-  posts.
+  One command from a streamer's name to finished vertical edits: pulls the biggest moments from
+  the streamer's own Kick or Twitch past broadcasts (or their own TikTok and YouTube clips),
+  keeps the action in frame, adds a clip-page style headline caption ("Name Was In Shock After
+  ..." with 😭 or 💀) in TikTok's native caption style, puts a real still of the streamer under
+  the clip, mixes in a soft background track, ends on a 2 second moment of the same streamer
+  and exports 1080x1920. Use when someone says "clip <streamer>", "make clips of <streamer>",
+  "do the clip thing for <streamer>" or "run streamer clips". Saves files only; never posts.
 metadata:
-  version: 1.0.0
+  version: 1.1.0
 license: MIT
 ---
 
@@ -78,19 +78,32 @@ the brief's checks that skill adds.
    If a clip can't be cropped clean (for example a split-screen with the caption across the
    middle), set `"skip": true` and say so in your reply.
 4. **Write the captions** (unless `--no-captions`). Look at a frame or two of each clip and read its title and
-   description in `job.json` (or the moment's time in the stream). Write one caption per clip
-   into `"caption"`: a funny assumption about what the streamer is thinking in that exact
-   moment, as if you can read his mind. Start from one concrete thing in the clip (an action,
-   an object, a face, what they're talking about) and guess the most self-absorbed, unhinged or
-   random thought behind it. Way out of pocket is good; the reader should know it's a made-up
-   thought, not a fact. Lowercase, under about 16 words, ending with " 😭🔥". Shape:
-   "<name> thinking '<his thought>' 😭🔥" or "<name> <doing x> thinking '<thought>' 😭🔥".
-   Good: "marlon thinking 'i'm too fine to get kicked off a track, i go wherever i want' 😭🔥",
-   "marlon at bat thinking 'if i miss, the ball disrespected me first' 😭🔥". Too generic:
-   "this is crazy 😭🔥". Too tame: "he went to the gym 😭🔥". Vary the thoughts across a batch.
-   Keep it a joke about the moment: never slurs, sexual remarks or attacks on anyone's looks,
-   race or body, and never a "thought" that admits a crime or something that could pass as a
-   real confession. If the user tells you what's said in a clip, build on that.
+   description in `job.json` (or the moment's time in the stream). Write each caption the way
+   trending streamer clip pages do: a gossip-style headline, not a joke. **Who + how they
+   reacted + the specific thing that caused it**, in Title Case, 6 to 12 words (1 to 2 lines
+   on screen), ending with 😭, 😭💀, 💀💀💀 or 😭💔. No 🔥, no emoji mid-sentence. Real examples:
+   "Kai Was In Shock After Keke Palmer Asked Druski If She Was His Ball😭",
+   "IShowSpeed Crashes Out On His Coach For His 1V1 Against Jynxzi In Clash Royale😭",
+   "N3on was SAD after seeing Jay Guapo LAUGHING at his Childhood Trauma".
+   Templates (rotate them so a batch of 4 doesn't look the same):
+   - `{Name} {Reaction} After {Specific Event} 😭` (the default)
+   - `{Name} Crashes Out On {Person/Thing} 😭💀`
+   - `{Name} Couldn't Believe {What Happened} 😭`
+   - `{Name} Got Confused When {Person} Said This 😭💔` (someone else's line causes it)
+   - `{Name} Tried To {Action} And {Outcome} 💀`
+   - `{Name} Went {Funny Label} After {Event} 💀💀💀`
+   - `{Name} Said "{Short Real Quote}" 😭` or `"{SHORT REAL QUOTE}" 😭` (only for a clear quote)
+   - `{Name} vs {Opponent} Was NOT Close 😭`
+   Reaction verbs that recur: crashes out, was in shock, couldn't believe, got confused, got
+   exposed, lost it, went emo, got humbled, couldn't stop laughing, was speechless, fumbled,
+   got caught, tried to, refused to. CAPS on one or two key words is fine.
+   Rules: the streamer's name is the first word. Say what happened and let the clip deliver
+   the funny; leave a curiosity gap ("when his coach said this") instead of giving away the
+   punchline. Only claim what the clip shows or says; if you can't hear the audio, describe
+   the visible reaction, and use what the user tells you was said. Never slurs, sexual
+   remarks, attacks on anyone's looks, race or body, or claims that someone did something
+   wrong. Also write `"post_caption"`: the same headline plus 3 or 4 hashtags (`#<name>
+   #streamer #fyp #viral`); render saves them to `out/captions.txt` for posting.
 5. **Render:**
    ```bash
    python3 <skill>/scripts/streamer_clips.py render streamer-clips/<name>/job.json
