@@ -47,7 +47,8 @@ the brief's checks that skill adds.
      stretch of that length (by speech energy). Without a number, use 15.
    - "add one of these videos at the end": put the end videos in a folder and pass
      `--outros <folder>`. Clip 1 gets the first file, clip 2 the second, and so on.
-     `--mute-outros` drops the end videos' own sound.
+     `--mute-outros` drops the end videos' own sound. The caption and background track stay on the clip
+     part only; the end video plays clean.
    - "no caption": `--no-captions` (then skip step 4).
    - "no background sound" or "no music": `--no-music` keeps only the clip's own sound.
    When a request like "remove caption and background sound" could mean the clips or the end
@@ -66,6 +67,8 @@ the brief's checks that skill adds.
    ```bash
    python3 <skill>/scripts/streamer_clips.py render streamer-clips/<name>/job.json
    ```
+   The clip is the main element (full width, up to 1000 px tall, a slight punch-in on wide
+   footage). The still is a small card under it.
    Each clip's still comes from a different clip of the same streamer in the job
    (`"still_from"`, `"still_at"` change which frame).
 6. **Check one result** (grab a frame at about 6 seconds) and hand the user the files in

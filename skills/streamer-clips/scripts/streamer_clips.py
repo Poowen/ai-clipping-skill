@@ -28,7 +28,10 @@ job.json fields per clip (edit freely before render):
   "outro": a video file played after the clip (scaled and cropped to 1080x1920).
 Options in job.json: "max_seconds" (shorten each clip to its most active stretch of this
 length; "start"/"end" on a clip override it), "captions": false (no caption box),
-"music": false (no background track, the clip's own sound only), "outro_sound": false (mute the
+"music": false (no background track, the clip's own sound only), "video_zoom" (punch-in on wide
+footage, default 1.3), "video_max_height" (default 1000), "still": false (no still),
+"still_width" / "still_height" (the still's box, default 420 x 300: small, under the clip).
+The caption and background track cover only the clip; the outro plays clean, with its own sound, "outro_sound": false (mute the
 outros), "music_volume" (default 0.25), "font" (a .ttf/.otf path; default the
 TikTok Sans file in ../fonts if present, else the ai-clipping-skill Poppins, else Pillow's).
 
@@ -42,6 +45,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 1080, 1920
 SAFE_BOTTOM = 1640           # TikTok's caption, buttons and nav bar cover the area below this
 CAPTION_TOP = 170            # below TikTok's top tabs
+VIDEO_MAX_H = 1000          # the clip itself stays the main element
 
 
 def die(msg):
@@ -399,18 +403,25 @@ def render(job_path):
         else:
             Image.new("RGBA", (2, 2), (0, 0, 0, 0)).save(os.path.join(tmp, "cap.png"))
             vtop = 260
-        vw, vh = W, round(ch * W / cw / 2) * 2
-        if vh > 720:
-            vh, vw = 720, round(cw * 720 / ch / 2) * 2
+        # the clip is the main thing on screen: full width, punched in a little on wide footage
+        # (the sides are trimmed, never squeezed), up to VIDEO_MAX_H tall
+        zoom = float(job.get("video_zoom", 1.3 if cw > ch * 1.05 else 1.0))
+        sw = round(W * zoom / 2) * 2
+        vh = round(ch * sw / cw / 2) * 2
+        maxh = int(job.get("video_max_height", VIDEO_MAX_H))
+        if vh > maxh:
+            vh = maxh
+            sw = max(2, round(cw * vh / ch / 2) * 2)
+        vw = min(sw, W)
         stop = vtop + vh + 10
         room = SAFE_BOTTOM - stop
         inputs = ["-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", src, "-i", os.path.join(tmp, "cap.png")]
         fc = ("[0:v]%s,split[a1][a2];[a1]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
-              "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,setsar=1[fg];"
-              "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]" % (crop, W, H, W, H, vw, vh, vtop, CAPTION_TOP))
+              "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,crop=%d:%d,setsar=1[fg];"
+              "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]" % (crop, W, H, W, H, sw, vh, vw, vh, vtop, CAPTION_TOP))
         last = "b2"
         sid = c.get("still_from") or c["id"]
-        if room > 200 and sid in byid:
+        if room > 160 and sid in byid and job.get("still", True):
             s = byid[sid]
             ssrc = s["file"] if os.path.isabs(s["file"]) else os.path.join(base, s["file"])
             sw, shh, sx, sy = s["crop"]
@@ -418,7 +429,7 @@ def render(job_path):
             t = min(float(c.get("still_at", 5)), probe(ssrc)[2] - 0.5)
             sh(["ffmpeg", "-y", "-loglevel", "error", "-ss", str(max(0, t)), "-i", ssrc, "-frames:v", "1",
                 "-vf", "crop=%d:%d:%d:%d" % (sw, shh, sx, sy), raw])
-            cwid, chei = still_card(raw, 900, room - 50, os.path.join(tmp, "still.png"))
+            cwid, chei = still_card(raw, int(job.get("still_width", 420)), min(int(job.get("still_height", 300)), room - 50), os.path.join(tmp, "still.png"))
             inputs += ["-i", os.path.join(tmp, "still.png")]
             fc += ";[b2][2:v]overlay=%d:%d[b3]" % ((W - cwid) // 2, stop + max(0, (room - chei) // 2))
             last = "b3"
