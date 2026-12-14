@@ -31,7 +31,10 @@ job.json fields per clip (edit freely before render):
   another clip of the job, its loudest stretch, which is usually laughing or yelling).
 Options in job.json: "max_seconds" (shorten each clip to its most active stretch of this
 length; "start"/"end" on a clip override it), "captions": false (no caption box),
-"music": false (no background track, the clip's own sound only), "video_zoom" (punch-in on wide
+"music": false (no background track, the clip's own sound only), "fx": false (no edit effects;
+default on: a quick zoom-out in the first half second, a snap zoom with a short shake and a
+synthesized boom on the clip's loudest moment, a whoosh on the open and into the end moment;
+"fx_at" on a clip sets the boom's second, "sfx_volume" its level, default 0.9), "video_zoom" (punch-in on wide
 footage, default 1.3), "caption_top" (px from the top to the caption, default 340), "video_max_height" (default 700),
 "video_grow_height" (default 860: a tall clip grows up to this before it is trimmed), "max_trim" (default 0.2: the most
 of a clip's height that may be cut; past it the clip is narrowed over the blurred background instead, so the action
@@ -593,7 +596,49 @@ def loudest_window_avoiding(path, length, avoid=None):
     return float(np.argmax(sums)) / 4
 
 
-def streamer_outro(src, crop, at, secs, out):
+# ---------- edit effects (sound effects are synthesized here, so they carry no rights) ----------
+
+def sfx_boom(out):
+    """A deep 'boom' hit for the reaction moment: a falling sine thud with a soft clip."""
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+        "aevalsrc='0.9*(sin(2*PI*(42*t+9*(1-exp(-8*t))))+0.35*sin(4*PI*(42*t+9*(1-exp(-8*t)))))"
+        "*exp(-2.6*t)':s=44100:d=1.4",
+        "-af", "asoftclip=type=tanh,lowpass=f=1100,aecho=0.8:0.5:45:0.25,volume=0.9", "-ac", "2", out])
+
+
+def sfx_whoosh(out):
+    """A short rising air whoosh for the open and for the cut to the end moment."""
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=d=0.5:c=pink:a=0.7",
+        "-af", "highpass=f=350,lowpass=f=4500,afade=t=in:d=0.35:curve=exp,afade=t=out:st=0.35:d=0.15,volume=0.55",
+        "-ac", "2", "-ar", "44100", out])
+
+
+def peak_time(src, start, dur):
+    """Seconds into the used stretch where the reaction peaks (the loudest half second), or None."""
+    import numpy as np
+    if not has_audio(src) or dur < 4:
+        return None
+    e = energy_track(src, step=0.25)
+    a, b = int((start + 1.2) / 0.25), int((start + dur - 1.5) / 0.25)
+    if b - a < 2 or b > len(e):
+        b = min(b, len(e))
+        if b - a < 2:
+            return None
+    w = np.convolve(e[a:b], np.ones(2) / 2, mode="valid")
+    return max(0.0, (a + int(np.argmax(w))) * 0.25 - start - 0.1)
+
+
+def fx_video(vw, vh, peak):
+    """Punch-in edit on the clip: a quick zoom-out over the first half second (motion right
+    away), then a snap zoom with a short shake on the reaction peak."""
+    pf = int(round(peak * 30)) if peak is not None else -1000
+    z = "1+0.12*max(0,1-in/15)+0.22*between(in,%d,%d)" % (pf, pf + 27)
+    x = "iw/2-iw/zoom/2+14*sin(in*2.3)*between(in,%d,%d)" % (pf, pf + 10)
+    y = "ih/2-ih/zoom/2+9*cos(in*2.9)*between(in,%d,%d)" % (pf, pf + 10)
+    return "fps=30,zoompan=z='%s':x='%s':y='%s':d=1:s=%dx%d:fps=30" % (z, x, y, vw, vh)
+
+
+def streamer_outro(src, crop, at, secs, out, whoosh=None):
     """A short moment of the same streamer as a full-screen end card: the cropped clip fills the
     width over a blurred copy of itself, with its own sound. Real footage only."""
     cw, ch, cx, cy = crop
@@ -606,10 +651,17 @@ def streamer_outro(src, crop, at, secs, out):
              "scale=%d:%d:force_original_aspect_ratio=decrease" % (W, H)))
     ins = ["-ss", "%.3f" % at, "-t", "%.3f" % secs, "-i", src]
     if has_audio(src):
-        amap = ["-map", "0:a"]
+        alab = "0:a"
     else:
         ins += ["-f", "lavfi", "-t", "%.3f" % secs, "-i", "anullsrc=r=44100:cl=stereo"]
-        amap = ["-map", "1:a"]
+        alab = "1:a"
+    if whoosh:
+        ins += ["-i", whoosh]
+        fc += ";[%s]aformat=sample_rates=44100:channel_layouts=stereo[oa0];[%d:a]aformat=sample_rates=44100:channel_layouts=stereo[ow];" \
+              "[oa0][ow]amix=inputs=2:duration=first:normalize=0[oa]" % (alab, ins.count("-i") - 1)
+        amap = ["-map", "[oa]"]
+    else:
+        amap = ["-map", alab]
     sh(["ffmpeg", "-y", "-loglevel", "error"] + ins + ["-filter_complex", fc, "-map", "[v]"] + amap +
        ["-c:v", "libx264", "-preset", "medium", "-crf", "21", "-c:a", "aac", "-ar", "44100", "-ac", "2", out])
 
@@ -699,10 +751,16 @@ def render(job_path):
             vw = sw
         stop = vtop + vh + 10
         room = SAFE_BOTTOM - stop
+        use_fx = job.get("fx", True) and c.get("fx", True)
+        peak = None
+        if use_fx:
+            peak = float(c["fx_at"]) if "fx_at" in c else peak_time(src, start, dur)
+            c["fx_peak"] = None if peak is None else round(peak, 2)
         inputs = ["-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", src, "-i", os.path.join(tmp, "cap.png")]
         fc = ("[0:v]%s,split[a1][a2];[a1]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
-              "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,crop=%d:%d:(iw-ow)/2:(ih-oh)*0.35,setsar=1[fg];"
-              "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]" % (crop, W, H, W, H, sw, sh_full, vw, vh, vtop, cap_top))
+              "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,crop=%d:%d:(iw-ow)/2:(ih-oh)*0.35,setsar=1%s[fg];"
+              "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]"
+              % (crop, W, H, W, H, sw, sh_full, vw, vh, ("," + fx_video(vw, vh, peak)) if use_fx else "", vtop, cap_top))
         last = "b2"
         sid = c.get("still_from") or c["id"]
         if room > 140 and sid in byid and job.get("still", True):
@@ -727,11 +785,29 @@ def render(job_path):
         inputs += ["-i", music]
         vol = float(job.get("music_volume", 0.25))
         if not job.get("music", True):
-            fc += ";[0:a]anull[a]" if has_audio(src) else ";[%d:a]volume=0[a]" % mi
+            fc += ";[0:a]anull[am]" if has_audio(src) else ";[%d:a]volume=0[am]" % mi
         elif has_audio(src):
-            fc += ";[0:a]volume=1.0[va];[%d:a]volume=%.3f[ba];[va][ba]amix=inputs=2:duration=first:normalize=0[a]" % (mi, vol)
+            fc += ";[0:a]volume=1.0[va];[%d:a]volume=%.3f[ba];[va][ba]amix=inputs=2:duration=first:normalize=0[am]" % (mi, vol)
         else:
-            fc += ";[%d:a]volume=%.3f[a]" % (mi, vol)
+            fc += ";[%d:a]volume=%.3f[am]" % (mi, vol)
+        if use_fx:
+            # whoosh on the open, boom on the reaction peak
+            wh, bo = os.path.join(tmp, "whoosh.wav"), os.path.join(tmp, "boom.wav")
+            sfx_whoosh(wh)
+            sfx_boom(bo)
+            wi = sum(1 for x in inputs if x == "-i")
+            inputs += ["-i", wh, "-i", bo]
+            parts = ["[%d:a]volume=0.8[sw]" % wi]
+            mix = "[am][sw]"
+            n = 2
+            if peak is not None:
+                ms = int(peak * 1000)
+                parts.append("[%d:a]adelay=%d|%d,volume=%.2f[sb]" % (wi + 1, ms, ms, float(job.get("sfx_volume", 0.9))))
+                mix += "[sb]"
+                n = 3
+            fc += ";" + ";".join(parts) + ";%samix=inputs=%d:duration=first:normalize=0[a]" % (mix, n)
+        else:
+            fc += ";[am]anull[a]"
         out = os.path.join(outdir, "%s.mp4" % c["id"])
         outro = c.get("outro")
         if outro == "streamer" or (not outro and job.get("streamer_outro")):
@@ -748,7 +824,11 @@ def render(job_path):
             oat = float(c["outro_at"]) if "outro_at" in c else loudest_window_avoiding(osrc, secs, avoid)
             c["outro_used"] = [pick["id"], round(oat, 2)]
             outro = os.path.join(tmp, "outro.mp4")
-            streamer_outro(osrc, pick["crop"], oat, secs, outro)
+            wh2 = None
+            if use_fx:
+                wh2 = os.path.join(tmp, "whoosh2.wav")
+                sfx_whoosh(wh2)
+            streamer_outro(osrc, pick["crop"], oat, secs, outro, whoosh=wh2)
         main = os.path.join(tmp, "main.mp4") if outro else out
         sh(["ffmpeg", "-y", "-loglevel", "error"] + inputs + ["-filter_complex", fc, "-map", "[%s]" % last,
             "-map", "[a]", "-r", "30", "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p",

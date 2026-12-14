@@ -117,6 +117,12 @@ the brief's checks that skill adds.
    up to 860 px and loses at most 20% of its height, `"max_trim"`; past that it is narrowed over
    the blurred background rather than cut, so what happens stays in frame), and the still is a card up to 620 x 400 under
    the clip (`"still_width"`, `"still_height"`).
+   Edit effects are on by default, the way top clip pages cut: a quick zoom-out in the first
+   half second (motion right away), then on the clip's loudest moment a snap zoom, a short
+   shake and a deep boom, plus a whoosh on the open and into the end moment. The sounds are
+   synthesized by the script, so they carry no rights; don't swap in ripped meme sounds. If
+   the boom lands on the wrong beat, set `"fx_at"` (seconds into the clip) on that clip;
+   `"fx": false` turns the effects off.
    Each clip's still comes from a different clip of the same streamer in the job
    (`"still_from"`, `"still_at"` change which frame).
 6. **Check one result** (grab a frame at about 6 seconds, and one from the last 2 seconds to see
