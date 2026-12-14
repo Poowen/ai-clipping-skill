@@ -45,8 +45,10 @@ from ~/.streamer-clips-brand.json, so the handle is set once), "streamer" (name 
 footage, default 1.3), "caption_top" (px from the top to the caption, default 340), "video_max_height" (default 700),
 "video_grow_height" (default 860: a tall clip grows up to this before it is trimmed), "max_trim" (default 0.2: the most
 of a clip's height that may be cut; past it the clip is narrowed over the blurred background instead, so the action
-stays in frame), "video_offset" (extra px above the clip, default 40), "still": false (no still),
-"still_width" / "still_height" (the still's box, default 620 x 400, under the clip).
+stays in frame), "video_offset" (extra px above the clip, default 40), "still": true (a still of the
+streamer under a smaller clip; default off: the clip fills the space, BIG_H px tall),
+"focus_x" on a clip (0 left .. 1 right, default 0.5) picks which part of punched-in wide footage
+stays in frame. "still_width" / "still_height" (the still's box, default 620 x 400, under the clip).
 The caption and background track cover only the clip; the outro plays clean, with its own sound, "outro_sound": false (mute the
 outros), "streamer_outro": true (end every clip with a short moment of the same streamer from
 another of their clips; fetch sets it unless --outros or --no-outro), "outro_seconds" (default 2), "music_volume" (default 0.25), "loudness" (LUFS of the finished file, default -9 with a
@@ -67,6 +69,7 @@ VIDEO_MAX_H = 700           # the clip itself stays the main element
 VIDEO_GROW_H = 860          # a tall clip may grow up to this height (the still shrinks) before it gets trimmed
 MAX_TRIM = 0.20             # never cut more than this share of a clip's height; past it the clip is narrowed
                             # and the sides show the blurred background, so the action stays in frame
+BIG_H = 1000               # no still (the default): the clip is the main thing, this tall at full width
 VIDEO_OFFSET = 40           # extra space between the caption and the clip, so the clip sits a bit lower
 
 
@@ -637,6 +640,39 @@ def sfx_whoosh(out):
         "-ac", "2", "-ar", "44100", out])
 
 
+def sfx_scratch(out):
+    """A record-scratch stop: two fast filtered noise sweeps."""
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+        "aevalsrc='0.8*sin(2*PI*(300*t+2600*t*t*(1-t/0.5)))*(1-t/0.5)*(0.6+0.4*sin(2*PI*38*t))':s=44100:d=0.5",
+        "-af", "highpass=f=200,asoftclip=type=tanh,volume=0.8", "-ac", "2", out])
+
+
+def sfx_ding(out):
+    """A bright 'ding' for a punchline or a reveal."""
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+        "aevalsrc='(0.6*sin(2*PI*1568*t)+0.3*sin(2*PI*3136*t)+0.15*sin(2*PI*4704*t))*exp(-4*t)':s=44100:d=1.2",
+        "-af", "volume=0.7", "-ac", "2", out])
+
+
+def sfx_riser(out, secs=0.9):
+    """A rising tone plus noise that builds into the boom."""
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+        "aevalsrc='0.35*sin(2*PI*(180*t+500*t*t/%.2f))*(t/%.2f)':s=44100:d=%.2f" % (secs, secs, secs),
+        "-af", "afade=t=in:d=%.2f:curve=exp,volume=0.8" % secs, "-ac", "2", out])
+
+
+def sfx_horn(out):
+    """A short brassy party-horn blast (stacked saw-ish tones), for hype moments."""
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+        "aevalsrc='0.25*(sin(2*PI*466*t)+0.6*sin(2*PI*932*t)+0.4*sin(2*PI*1398*t)+0.3*sin(2*PI*587*t)"
+        "+0.2*sin(2*PI*1174*t))*(1-exp(-40*t))*if(lt(t,0.55),1,exp(-12*(t-0.55)))':s=44100:d=0.8",
+        "-af", "asoftclip=type=tanh,volume=0.8", "-ac", "2", out])
+
+
+SFX = {"boom": sfx_boom, "whoosh": sfx_whoosh, "scratch": sfx_scratch, "ding": sfx_ding,
+       "riser": sfx_riser, "horn": sfx_horn}
+
+
 def peak_time(src, start, dur):
     """Seconds into the used stretch where the reaction peaks (the loudest half second), or None."""
     import numpy as np
@@ -913,7 +949,17 @@ def render(job_path):
         vtop += int(job.get("video_offset", VIDEO_OFFSET))
         # the clip is the main thing on screen: full width, punched in a little on wide footage
         # (the sides are trimmed, never squeezed), up to VIDEO_MAX_H tall
-        zoom = float(job.get("video_zoom", 1.3 if cw > ch * 1.05 else 1.0))
+        use_still = bool(job.get("still", False))
+        if use_still:
+            zoom = float(job.get("video_zoom", 1.3 if cw > ch * 1.05 else 1.0))
+            maxh_default, growh_default = VIDEO_MAX_H, VIDEO_GROW_H
+        else:
+            # no still: the clip takes the whole space under the caption. Wide footage is punched
+            # in until it is BIG_H tall (the sides are trimmed evenly, never squeezed)
+            maxh_default = min(int(job.get("video_max_height", BIG_H)), SAFE_BOTTOM - vtop)
+            growh_default = maxh_default
+            fill = max(1.0, maxh_default * cw / ch / W) if cw > ch * 1.05 else 1.0
+            zoom = max(fill, float(job.get("video_zoom", 1.0)))
         # full screen width when it fits. A tall clip first grows (up to video_grow_height, the
         # still gets smaller), then loses at most max_trim of its height top and bottom (a bit
         # more from the bottom, where faces rarely are). If that is still not enough, the clip is
@@ -921,8 +967,8 @@ def render(job_path):
         # happens in the clip stays visible.
         sw = round(W * max(1.0, zoom) / 2) * 2
         sh_full = round(ch * sw / cw / 2) * 2
-        maxh = int(job.get("video_max_height", VIDEO_MAX_H))
-        growh = max(maxh, int(job.get("video_grow_height", VIDEO_GROW_H)))
+        maxh = int(job.get("video_max_height", maxh_default)) if use_still else maxh_default
+        growh = max(maxh, int(job.get("video_grow_height", growh_default)))
         max_trim = min(0.9, max(0.0, float(job.get("max_trim", MAX_TRIM))))
         if zoom > 1.0:
             # wide footage punched in: the sides are trimmed by the zoom already
@@ -945,12 +991,12 @@ def render(job_path):
             c["fx_peak"] = None if peak is None else round(peak, 2)
         inputs = ["-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", src, "-i", os.path.join(tmp, "cap.png")]
         fc = ("[0:v]%s,split[a1][a2];[a1]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
-              "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,crop=%d:%d:(iw-ow)/2:(ih-oh)*0.35,setsar=1%s[fg];"
+              "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,crop=%d:%d:(iw-ow)*%.3f:(ih-oh)*0.35,setsar=1%s[fg];"
               "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]"
-              % (crop, W, H, W, H, sw, sh_full, vw, vh, ("," + fx_video(vw, vh, peak)) if use_fx else "", vtop, cap_top))
+              % (crop, W, H, W, H, sw, sh_full, vw, vh, min(1.0, max(0.0, float(c.get("focus_x", 0.5)))), ("," + fx_video(vw, vh, peak)) if use_fx else "", vtop, cap_top))
         last = "b2"
         sid = c.get("still_from") or c["id"]
-        if room > 140 and sid in byid and job.get("still", True):
+        if room > 140 and sid in byid and use_still:
             s = byid[sid]
             ssrc = s["file"] if os.path.isabs(s["file"]) else os.path.join(base, s["file"])
             sw, shh, sx, sy = s["crop"]
@@ -968,6 +1014,16 @@ def render(job_path):
             "+0.08*sin(2*PI*164.81*t)*(0.6+0.4*sin(2*PI*0.25*t))':s=44100:d=%.3f" % dur,
             "-af", "lowpass=f=1200,aecho=0.8:0.7:60:0.4,afade=t=in:d=1.5,afade=t=out:st=%.3f:d=1.5,volume=0.35" % max(0, dur - 1.5),
             "-ac", "2", music])
+        snd = c.get("sound_file") or job.get("sound_file")
+        if snd:
+            snd = snd if os.path.isabs(snd) else os.path.join(base, snd)
+            if os.path.exists(snd):
+                # a royalty-free or licensed track the user supplied (never a ripped TikTok sound)
+                sh(["ffmpeg", "-y", "-loglevel", "error", "-ss", str(float(c.get("sound_at", 0))), "-i", snd,
+                    "-t", "%.3f" % dur, "-af", "afade=t=in:d=0.5,afade=t=out:st=%.3f:d=1" % max(0, dur - 1),
+                    "-ar", "44100", "-ac", "2", music])
+            else:
+                print("  sound_file %s not found, using the generated track" % snd, file=sys.stderr)
         mi = sum(1 for x in inputs if x == "-i")
         inputs += ["-i", music]
         vol = float(job.get("music_volume", 0.25))
@@ -1018,6 +1074,21 @@ def render(job_path):
                 parts.append("[%d:a]adelay=%d|%d,volume=%.2f[sb]" % (wi + 1, ms, ms, float(job.get("sfx_volume", 0.9))))
                 mix += "[sb]"
                 n = 3
+            extra = [list(x) for x in c.get("sfx", [])]
+            if peak is not None and peak > 1.2 and job.get("riser", True):
+                extra.append(["riser", peak - 0.9])
+            for k, (name, at) in enumerate(extra):
+                if name not in SFX or not 0 <= float(at) < dur:
+                    print("  unknown sound or time %r on %s, skipped" % ([name, at], c["id"]), file=sys.stderr)
+                    continue
+                f = os.path.join(tmp, "sfx%d.wav" % k)
+                SFX[name](f)
+                xi = sum(1 for x in inputs if x == "-i")
+                inputs += ["-i", f]
+                ms = int(float(at) * 1000)
+                parts.append("[%d:a]adelay=%d|%d,volume=%.2f[sx%d]" % (xi, ms, ms, float(job.get("sfx_volume", 0.9)), k))
+                mix += "[sx%d]" % k
+                n += 1
             fc += ";" + ";".join(parts) + ";%samix=inputs=%d:duration=first:normalize=0[a]" % (mix, n)
         else:
             fc += ";[%s]anull[a]" % amlabel
@@ -1042,11 +1113,23 @@ def render(job_path):
                 wh2 = os.path.join(tmp, "whoosh2.wav")
                 sfx_whoosh(wh2)
             streamer_outro(osrc, pick["crop"], oat, secs, outro, whoosh=wh2)
-        main = os.path.join(tmp, "main.mp4") if (outro or (job.get("brand_card", True) and c.get("brand_card", True))) else out
+        main = os.path.join(tmp, "main.mp4") if (outro or c.get("montage") or (job.get("brand_card", True) and c.get("brand_card", True))) else out
         sh(["ffmpeg", "-y", "-loglevel", "error"] + inputs + ["-filter_complex", fc, "-map", "[%s]" % last,
             "-map", "[a]", "-r", "30", "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "160k", "-movflags", "+faststart", "-shortest", main])
         use_brand = job.get("brand_card", True) and c.get("brand_card", True)
+        for k, m in enumerate(c.get("montage", [])):
+            # [clip id, second, length]: hard cuts of other moments, like edit pages build a payoff
+            mid, mat, msecs = m[0], float(m[1]), float(m[2]) if len(m) > 2 else 1.5
+            if mid not in byid:
+                print("  montage clip %s not in job, skipped" % mid, file=sys.stderr)
+                continue
+            mc = byid[mid]
+            msrc = mc["file"] if os.path.isabs(mc["file"]) else os.path.join(base, mc["file"])
+            piece, nxt = os.path.join(tmp, "m%d.mp4" % k), os.path.join(tmp, "mm%d.mp4" % k)
+            streamer_outro(msrc, mc["crop"], mat, msecs, piece)
+            append_outro(main, piece, nxt, keep_sound=True)
+            main = nxt
         if outro:
             joined = os.path.join(tmp, "joined.mp4") if use_brand else out
             append_outro(main, outro if os.path.isabs(outro) else os.path.join(base, outro), joined,
@@ -1062,17 +1145,22 @@ def render(job_path):
                 os.replace(out, os.path.join(tmp, "nobrand.mp4"))
                 joined = os.path.join(tmp, "nobrand.mp4")
             append_outro(joined, card, out, keep_sound=True)
+        elif joined != out:
+            shutil.move(joined, out)
         if job.get("loudness", LOUDNESS) is not False:
             master_audio(out, float(job.get("loudness", LOUDNESS)))
         shutil.rmtree(tmp, ignore_errors=True)
         done.append(out)
         print("ok  " + out)
-    posts = [(c["id"], c.get("post_caption") or c.get("caption") or "") for c in job["clips"]
-             if not c.get("skip") and os.path.join(outdir, "%s.mp4" % c["id"]) in done]
+    posts = [(c["id"], c.get("post_caption") or c.get("caption") or "", c.get("suggested_sound"))
+             for c in job["clips"] if not c.get("skip") and os.path.join(outdir, "%s.mp4" % c["id"]) in done]
     if posts:
         with open(os.path.join(outdir, "captions.txt"), "w", encoding="utf-8") as fh:
-            for cid, text in posts:
-                fh.write("%s.mp4\n%s\n\n" % (cid, text))
+            for cid, text, snd in posts:
+                fh.write("%s.mp4\n%s\n" % (cid, text))
+                if snd:
+                    fh.write("Sound to add in TikTok when posting: %s\n" % snd)
+                fh.write("\n")
     print("%d clip(s) rendered in %s. Nothing was posted." % (len(done), outdir))
     return done
 
