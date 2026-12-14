@@ -161,7 +161,7 @@ def energy_track(path, step=0.5):
     return np.sqrt(np.mean(a[:k * n].reshape(k, n) ** 2, axis=1)) if k else np.zeros(0)
 
 
-def pick_moments(e, count, length, step=0.5, skip_start=120, skip_end=30, gap=600):
+def pick_moments(e, count, length, step=0.5, skip_start=120, skip_end=30, gap=600, avoid=()):
     """Start times of the `count` best `length`-second windows: the stretches that are loudest
     compared with the stream's level around them (yelling, laughing, a crowd going off),
     at least `gap` seconds apart, so the moments are different scenes."""
@@ -173,35 +173,62 @@ def pick_moments(e, count, length, step=0.5, skip_start=120, skip_end=30, gap=60
     ctx = int(90 / step)
     base = np.array([np.median(e[max(0, i - ctx):i + n + ctx]) for i in range(0, len(win))])
     score = win * (win / (base + 1e-6))
+    for a0, a1 in avoid:                  # muted stretches: never pick a window that touches one
+        score[max(0, int((a0 - length) / step)):max(0, int(a1 / step) + 1)] = -1
     lo, hi = int(skip_start / step), len(win) - int(skip_end / step)
     if hi - lo < n:
         lo, hi = 0, len(win)
     picks = []
     for i in np.argsort(score[lo:hi])[::-1] + lo:
+        if score[i] < 0:
+            break
         t = i * step
         if all(abs(t - p) >= gap for p in picks):
             picks.append(t)
         if len(picks) >= count:
             break
-    return sorted(picks)
+    return picks                          # best first
 
 
-def hls_section(m3u8, start, length, dst):
-    """Cut [start, start+length] out of an HLS VOD by fetching only the segments it needs."""
-    import urllib.parse, urllib.request
-    def get(u):
-        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.read()
-    lines = get(m3u8).decode("utf-8", "replace").splitlines()
+def hls_get(u):
+    import urllib.request
+    req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read()
+
+
+def hls_segments(m3u8):
+    """[(start, duration, url)] of an HLS media playlist."""
+    import urllib.parse
     segs, t, d = [], 0.0, None
-    for ln in lines:
+    for ln in hls_get(m3u8).decode("utf-8", "replace").splitlines():
         if ln.startswith("#EXTINF:"):
             d = float(ln[8:].split(",")[0])
         elif ln and not ln.startswith("#") and d is not None:
             segs.append((t, d, urllib.parse.urljoin(m3u8, ln)))
             t += d
             d = None
+    return segs
+
+
+def muted_ranges(m3u8):
+    """Stretches Twitch muted for copyrighted audio (their segments are named *-muted.ts)."""
+    try:
+        return [(t, t + d) for t, d, u in hls_segments(m3u8) if "-muted" in u.rsplit("/", 1)[-1]]
+    except Exception:
+        return []
+
+
+def silent_seconds(path):
+    """How many whole seconds of a file are digital silence."""
+    import numpy as np
+    e = energy_track(path, step=1.0)
+    return int((e < 1).sum())
+
+
+def hls_section(m3u8, start, length, dst):
+    """Cut [start, start+length] out of an HLS VOD by fetching only the segments it needs."""
+    segs = hls_segments(m3u8)
     need = [x for x in segs if x[0] + x[1] > start - 1 and x[0] < start + length + 1]
     if not need:
         raise RuntimeError("no segments at %.0fs" % start)
@@ -209,7 +236,7 @@ def hls_section(m3u8, start, length, dst):
     ts = os.path.join(tmp, "part.ts")
     with open(ts, "wb") as fh:
         for _, _, u in need:
-            fh.write(get(u))
+            fh.write(hls_get(u))
     sh(["ffmpeg", "-y", "-loglevel", "fatal", "-ss", "%.3f" % (start - need[0][0]), "-i", ts, "-t", "%.3f" % length,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-r", "30", "-c:a", "aac", "-b:a", "160k", dst])
     shutil.rmtree(tmp, ignore_errors=True)
@@ -235,19 +262,30 @@ def vod_moments(vod, out, count, length, max_height):
         shutil.rmtree(tmp, ignore_errors=True)
     if len(e) < 2 * 60 or float(e.max()) < 50:          # under a minute of sound, or silent
         raise RuntimeError("no usable sound to find moments in")
-    starts = pick_moments(e, count, length)
+    # Twitch mutes copyrighted music in the video, often not in the audio-only copy that was
+    # scanned, so loud music would otherwise win: leave those stretches out
+    muted = muted_ranges(good["url"])
+    if muted:
+        print("  %d min muted for copyright, skipped" % int(sum(b - a for a, b in muted) / 60))
+    starts = pick_moments(e, count * 2, length, avoid=muted)
     vid = str(info.get("id"))
     clips = []
     for st in starts:
+        if len(clips) >= count:
+            break
         cid = "%s-%d" % (vid[:12], int(st))
         dst = os.path.abspath(os.path.join(out, "src", cid + ".mp4"))
         hls_section(good["url"], st, length, dst)
+        if silent_seconds(dst) >= 2:          # muted or dead air after all: take the next moment
+            os.remove(dst)
+            print("  moment at %ds has no sound, skipped" % int(st))
+            continue
         hms = "%d:%02d:%02d" % (st // 3600, st % 3600 // 60, st % 60)
         clips.append({"id": cid, "file": dst, "title": "%s @ %s" % (info.get("title") or "", hms),
                       "description": "", "uploader": info.get("uploader") or "",
                       "date": info.get("upload_date") or "", "url": vod, "vod_at": round(st, 1)})
         print("  moment at %s -> %s" % (hms, dst))
-    return clips
+    return sorted(clips, key=lambda c: c["vod_at"])
 
 
 def fetch_vods(urls, out, count, length, max_height=1080, max_hours=8, max_vods=20):
