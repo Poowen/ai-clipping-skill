@@ -1,15 +1,15 @@
 ---
 name: streamer-clips
 description: >-
-  One command from a streamer's name to finished vertical edits: finds short clips of that
-  streamer on their own TikTok and YouTube clip channels, downloads them, crops away the clipper's
-  borders and old caption, adds a short specific caption with the crying and fire emojis in
-  TikTok's native caption style, puts a real still of the streamer under the clip, mixes in a soft
-  background track and exports 1080x1920. Use when someone says "clip <streamer>", "make clips of
-  <streamer>", "do the clip thing for <streamer>" or "run streamer clips". Saves files only; never
-  posts.
+  One command from a streamer's name to finished vertical edits: pulls the biggest moments from
+  the streamer's own Kick or Twitch past broadcasts (or their own TikTok and YouTube clips),
+  keeps the action in frame, adds a clip-page style headline caption ("Name Was In Shock After
+  ..." with 😭 or 💀) in TikTok's native caption style, puts a real still of the streamer under
+  the clip, mixes in a soft background track, ends on a 2 second moment of the same streamer
+  and exports 1080x1920. Use when someone says "clip <streamer>", "make clips of <streamer>",
+  "do the clip thing for <streamer>" or "run streamer clips". Saves files only; never posts.
 metadata:
-  version: 1.0.0
+  version: 1.1.0
 license: MIT
 ---
 
@@ -32,7 +32,25 @@ the brief's checks that skill adds.
 
 ## The run
 
-1. **Find the clips.** Search the web for the streamer's own accounts first (their TikTok, their
+1. **Raw footage first.** If the streamer streams on Kick or Twitch, take the moments straight
+   from their newest past broadcast:
+   ```bash
+   python3 <skill>/scripts/streamer_clips.py vod https://kick.com/<name> --out streamer-clips/<name> \
+       --count 4 --max-seconds 15 --fallback <their TikTok or clip links>
+   ```
+   It scans the broadcast's sound for the moments that are loudest against their surroundings
+   (yelling, laughing, a room going off), cuts only those stretches in good quality and writes
+   the same `job.json`. A VOD link works too. If the newest broadcast can't be used (an
+   "offline" rerun, a 24/7 marathon over 8 hours, no sound, a failed download), it goes back
+   through older broadcasts until one works. Only when the streamer has no usable broadcast at
+   all does it use the `--fallback` links (find those as in the next paragraph). Then go on at
+   step 3. Look at a few frames of every moment: if one is the streamer watching someone
+   else's video (a react segment), a loading screen or dead air, set `"skip": true` and get
+   another by running `vod` again with a higher `--count` or on an older broadcast. In the
+   captions, only name the streamer for what he visibly does; when someone else does the
+   thing, say so ("Marlon's Boy Went ...").
+
+   **Otherwise, find the clips.** Search the web for the streamer's own accounts first (their TikTok, their
    YouTube channel, an official clips account they run or link to), then well-known clip
    channels. Prefer the streamer's own accounts. Pick short, single-moment videos (under about
    90 seconds) where the streamer is talking or reacting. Default 5 clips unless the user names
@@ -45,8 +63,11 @@ the brief's checks that skill adds.
    Options the user may ask for, in their words:
    - "make them shorter", "15 seconds": `--max-seconds 15` keeps each clip's most active
      stretch of that length (by speech energy). Without a number, use 15.
+   - By default every clip ends with a ~2 second moment of the same streamer, taken from another
+     of their clips in the job (its loudest stretch, usually laughing or yelling), with its own
+     sound. "no end clip": `--no-outro`.
    - "add one of these videos at the end": put the end videos in a folder and pass
-     `--outros <folder>`. Clip 1 gets the first file, clip 2 the second, and so on.
+     `--outros <folder>` instead. Clip 1 gets the first file, clip 2 the second, and so on.
      `--mute-outros` drops the end videos' own sound. The caption and background track stay on the clip
      part only; the end video plays clean.
    - "no caption": `--no-captions` (then skip step 4).
@@ -56,24 +77,72 @@ the brief's checks that skill adds.
 3. **Check the crops.** Open `contact-sheet.jpg`. The red box must hold only the real video: no
    blurred border and none of the old clipper caption. If a box includes caption text, or a
    caption is burned into the video, move `"crop": [w, h, x, y]` in `job.json` to exclude it.
+   Don't crop into the action to dodge an old caption that only shows for the first second or
+   two: keep the full crop and set `"start"` past the caption instead.
    If a clip can't be cropped clean (for example a split-screen with the caption across the
    middle), set `"skip": true` and say so in your reply.
 4. **Write the captions** (unless `--no-captions`). Look at a frame or two of each clip and read its title and
-   description in `job.json`. Write one caption per clip into `"caption"`: specific to what
-   happens in that clip, a little random and funny, lowercase, under about 12 words, ending with
-   " 😭🔥". Good: "barber took 'a little off the top' VERY personally 😭🔥". Too generic:
-   "this is crazy 😭🔥". Don't state things about the person as fact that the clip doesn't show.
+   description in `job.json` (or the moment's time in the stream). Write each caption the way
+   trending streamer clip pages do: a gossip-style headline, not a joke. **Who + how they
+   reacted + the specific thing that caused it**, in Title Case, 6 to 12 words (1 to 2 lines
+   on screen), ending with 😭, 😭💀, 💀💀💀 or 😭💔. No 🔥, no emoji mid-sentence. Real examples:
+   "Kai Was In Shock After Keke Palmer Asked Druski If She Was His Ball😭",
+   "IShowSpeed Crashes Out On His Coach For His 1V1 Against Jynxzi In Clash Royale😭",
+   "N3on was SAD after seeing Jay Guapo LAUGHING at his Childhood Trauma".
+   Templates (rotate them so a batch of 4 doesn't look the same):
+   - `{Name} {Reaction} After {Specific Event} 😭` (the default)
+   - `{Name} Crashes Out On {Person/Thing} 😭💀`
+   - `{Name} Couldn't Believe {What Happened} 😭`
+   - `{Name} Got Confused When {Person} Said This 😭💔` (someone else's line causes it)
+   - `{Name} Tried To {Action} And {Outcome} 💀`
+   - `{Name} Went {Funny Label} After {Event} 💀💀💀`
+   - `{Name} Said "{Short Real Quote}" 😭` or `"{SHORT REAL QUOTE}" 😭` (only for a clear quote)
+   - `{Name} vs {Opponent} Was NOT Close 😭`
+   Reaction verbs that recur: crashes out, was in shock, couldn't believe, got confused, got
+   exposed, lost it, went emo, got humbled, couldn't stop laughing, was speechless, fumbled,
+   got caught, tried to, refused to. CAPS on one or two key words is fine.
+   Rules: the streamer's name is the first word. Say what happened and let the clip deliver
+   the funny; leave a curiosity gap ("when his coach said this") instead of giving away the
+   punchline. Only claim what the clip shows or says; if you can't hear the audio, describe
+   the visible reaction, and use what the user tells you was said. Never slurs, sexual
+   remarks, attacks on anyone's looks, race or body, or claims that someone did something
+   wrong. Also write `"post_caption"`: the same headline plus 3 or 4 hashtags (`#<name>
+   #streamer #fyp #viral`); render saves them to `out/captions.txt` for posting.
 5. **Render:**
    ```bash
    python3 <skill>/scripts/streamer_clips.py render streamer-clips/<name>/job.json
    ```
-   Default layout: the caption starts 340 px from the top (`"caption_top"`), the clip fills
-   the full screen width right under it (up to 700 px tall, `"video_max_height"`; taller clips
-   are trimmed top and bottom, never narrowed), and the still is a card up to 620 x 400 under
+   Default layout (the still has no border, just rounded corners and a shadow): the caption starts 340 px from the top (`"caption_top"`), the clip fills
+   the full screen width right under it (700 px tall, `"video_max_height"`; a taller clip grows
+   up to 860 px and loses at most 20% of its height, `"max_trim"`; past that it is narrowed over
+   the blurred background rather than cut, so what happens stays in frame), and the still is a card up to 620 x 400 under
    the clip (`"still_width"`, `"still_height"`).
+   Edit effects are on by default, the way top clip pages cut: a quick zoom-out in the first
+   half second (motion right away), then on the clip's loudest moment a snap zoom, a short
+   shake and a deep boom, plus a whoosh on the open and into the end moment. The sounds are
+   synthesized by the script, so they carry no rights; don't swap in ripped meme sounds. If
+   the boom lands on the wrong beat, set `"fx_at"` (seconds into the clip) on that clip;
+   `"fx": false` turns the effects off.
+   Every clip ends with the account's sign-off, a 3 second 2016-YouTube-style outro: light
+   rays spin up under a riser, the 3D handle (`@tantfa`) slams in on the drop with a white
+   flash, shake, lens flare and sparks, "THANKS FOR WATCHING" pops above it, a red FOLLOW
+   button pops in and clicks to FOLLOWING, and the tagline fades in, over an original
+   wobble-bass beat. Picture and sound are both generated by `scripts/epic_outro.py`, so
+   nothing in it is a template or a song someone owns. Change it with
+   `python3 <skill>/scripts/streamer_clips.py brand --handle @name` (also `--tagline`,
+   `--kicker`); `"brand": {"style": "clean"}` gives the simpler pill card, and
+   `"brand_card": false` leaves it off. Set `"streamer"` to the name the tagline should use.
+   The caption is also read aloud from the first frame in a funny stock voice (ElevenLabs
+   "Goofy Cartoon Kid", voice id `BRruTxiLM2nszrcCIpz1`; never a clone of a real person),
+   without the emoji, while the clip ducks under it. With `ELEVENLABS_API_KEY` set, render
+   makes it itself. Otherwise, if you have the ElevenLabs connector, generate each caption
+   (emoji removed, "vs" read as "versus") with that voice, save the audio to
+   `src/<id>-vo.mp3` and set `"voiceover_file"` on the clip before rendering (about 50
+   credits a take). `"voiceover": false` turns it off.
    Each clip's still comes from a different clip of the same streamer in the job
    (`"still_from"`, `"still_at"` change which frame).
-6. **Check one result** (grab a frame at about 6 seconds) and hand the user the files in
+6. **Check one result** (grab a frame at about 6 seconds, and one from the last 2 seconds to see
+   the end moment; if it isn't funny, set `"outro_from"` / `"outro_at"` and render again) and hand the user the files in
    `out/`, with each caption. Say which links failed and why.
 
 ## Rules
@@ -86,12 +155,14 @@ the brief's checks that skill adds.
 - YouTube often answers cloud and server machines with a "confirm you're not a bot" page. When
   that happens, tell the user which links failed and ask them to download those clips and give
   you the files; pass the file paths to `fetch` instead of the links. TikTok links usually work.
-- On a network with an allowlist, the downloads need `www.tiktok.com` and TikTok's video hosts
+- On a network with an allowlist, Kick VODs need `kick.com`, `web.kick.com` and Kick's VOD
+  CDN (`d26yk4zpyhjeeq.cloudfront.net`); Twitch needs `www.twitch.tv`, `gql.twitch.tv` and
+  `usher.ttvnw.net` plus its video hosts. Clip downloads need `www.tiktok.com` and TikTok's video hosts
   (for example `v16-webapp-prime.tiktok.com`, `v19-webapp-prime.us.tiktok.com`), plus
   `www.youtube.com` and `*.googlevideo.com` for YouTube.
 
 ## Requirements
 
-Python 3.9+, ffmpeg, and `pip install yt-dlp pillow numpy`. Captions use the bundled TikTok Sans
+Python 3.9+, ffmpeg, and `pip install yt-dlp pillow numpy` (plus `curl_cffi` for Kick). Captions use the bundled TikTok Sans
 (`fonts/TikTokSans.ttf`, SIL Open Font License) and the system's color emoji font (Noto Color
 Emoji, Apple Color Emoji or Segoe UI Emoji); `"font"` in `job.json` picks another font.
