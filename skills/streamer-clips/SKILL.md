@@ -68,7 +68,7 @@ the brief's checks that skill adds.
    python3 <skill>/scripts/streamer_clips.py render streamer-clips/<name>/job.json
    ```
    The clip is the main element (full width, up to 1000 px tall, a slight punch-in on wide
-   footage). The still is a small card under it.
+   footage), set a little below the caption (`"video_offset"`, default 80 px). The still is a small card under it.
    Each clip's still comes from a different clip of the same streamer in the job
    (`"still_from"`, `"still_at"` change which frame).
 6. **Check one result** (grab a frame at about 6 seconds) and hand the user the files in

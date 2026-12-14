@@ -29,7 +29,7 @@ job.json fields per clip (edit freely before render):
 Options in job.json: "max_seconds" (shorten each clip to its most active stretch of this
 length; "start"/"end" on a clip override it), "captions": false (no caption box),
 "music": false (no background track, the clip's own sound only), "video_zoom" (punch-in on wide
-footage, default 1.3), "video_max_height" (default 1000), "still": false (no still),
+footage, default 1.3), "video_max_height" (default 1000), "video_offset" (extra px above the clip, default 80), "still": false (no still),
 "still_width" / "still_height" (the still's box, default 420 x 300: small, under the clip).
 The caption and background track cover only the clip; the outro plays clean, with its own sound, "outro_sound": false (mute the
 outros), "music_volume" (default 0.25), "font" (a .ttf/.otf path; default the
@@ -46,6 +46,7 @@ W, H = 1080, 1920
 SAFE_BOTTOM = 1640           # TikTok's caption, buttons and nav bar cover the area below this
 CAPTION_TOP = 170            # below TikTok's top tabs
 VIDEO_MAX_H = 1000          # the clip itself stays the main element
+VIDEO_OFFSET = 80           # extra space between the caption and the clip, so the clip sits a bit lower
 
 
 def die(msg):
@@ -403,6 +404,7 @@ def render(job_path):
         else:
             Image.new("RGBA", (2, 2), (0, 0, 0, 0)).save(os.path.join(tmp, "cap.png"))
             vtop = 260
+        vtop += int(job.get("video_offset", VIDEO_OFFSET))
         # the clip is the main thing on screen: full width, punched in a little on wide footage
         # (the sides are trimmed, never squeezed), up to VIDEO_MAX_H tall
         zoom = float(job.get("video_zoom", 1.3 if cw > ch * 1.05 else 1.0))
