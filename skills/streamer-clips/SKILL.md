@@ -4,8 +4,8 @@ description: >-
   One command from a streamer's name to finished vertical edits: pulls the biggest moments from
   the streamer's own Kick or Twitch past broadcasts (or their own TikTok and YouTube clips),
   keeps the action in frame, adds a clip-page style headline caption ("Name Was In Shock After
-  ..." with 😭 or 💀) in TikTok's native caption style, puts a real still of the streamer under
-  the clip, mixes in a soft background track, ends on a 2 second moment of the same streamer
+  ..." with 😭 or 💀) in TikTok's native caption style, makes the clip itself the big main
+  thing on screen, adds free meme sound effects, mixes in a soft background track, ends on a 2 second moment of the same streamer
   and exports 1080x1920. Use when someone says "clip <streamer>", "make clips of <streamer>",
   "do the clip thing for <streamer>" or "run streamer clips". Saves files only; never posts.
 metadata:
@@ -112,17 +112,38 @@ the brief's checks that skill adds.
    ```bash
    python3 <skill>/scripts/streamer_clips.py render streamer-clips/<name>/job.json
    ```
-   Default layout (the still has no border, just rounded corners and a shadow): the caption starts 340 px from the top (`"caption_top"`), the clip fills
-   the full screen width right under it (700 px tall, `"video_max_height"`; a taller clip grows
-   up to 860 px and loses at most 20% of its height, `"max_trim"`; past that it is narrowed over
-   the blurred background rather than cut, so what happens stays in frame), and the still is a card up to 620 x 400 under
-   the clip (`"still_width"`, `"still_height"`).
+   Default layout: the caption starts 340 px from the top (`"caption_top"`) and the clip is
+   the main thing on screen, filling the full width right under it and 1000 px tall
+   (`"video_max_height"`). Wide stream footage is punched in to fill that box; the sides are
+   trimmed evenly. If the action is off-centre, set `"focus_x"` on that clip (0 keeps the left
+   side, 1 the right, default 0.5) after looking at a frame. `"still": true` brings back the
+   older layout with a smaller clip and a still of the streamer under it (`"still_width"`,
+   `"still_height"`, `"still_from"`, `"still_at"`).
+   **Edit-page style** (what big clip/edit pages do, for example a Kai Cenat Avengers edit with
+   2M views): a setup moment, then a fast payoff montage of hard cuts, very loud, on a trending
+   song. Build the payoff with `"montage": [["<clip id>", <second>, <length>], ...]` on a clip:
+   1 to 2 second cuts of other moments in the job, played right after the clip and before
+   the end moment. Use it when the batch has a natural setup and payoff (he predicted it, then
+   it happened; the reveal, then everyone's reaction).
    Edit effects are on by default, the way top clip pages cut: a quick zoom-out in the first
    half second (motion right away), then on the clip's loudest moment a snap zoom, a short
    shake and a deep boom, plus a whoosh on the open and into the end moment. The sounds are
    synthesized by the script, so they carry no rights; don't swap in ripped meme sounds. If
    the boom lands on the wrong beat, set `"fx_at"` (seconds into the clip) on that clip;
-   `"fx": false` turns the effects off.
+   `"fx": false` turns the effects off. A riser builds into the boom (`"riser": false` drops it).
+   More meme sounds, also synthesized here: `"sfx": [["ding", 2.0], ["scratch", 5.5],
+   ["horn", 9]]` on a clip puts each at that second. Names: `boom`, `whoosh`, `scratch`
+   (record-scratch stop, for "wait what"), `ding` (punchline or reveal), `riser` (build-up),
+   `horn` (hype). Use one to three per clip, on real beats of the clip.
+   **Trending TikTok sounds.** Most trending sounds are copyrighted songs. Burned into the
+   exported file, they get clips muted or flagged; picked in TikTok's own editor when posting,
+   they are licensed and also count toward the sound's trend. So never download or rip a TikTok
+   sound into the video. Instead, search the web for sounds trending on TikTok this week that
+   fit each clip's mood, and set `"suggested_sound": "<song> - <artist>"` on the clip; render
+   writes it into `out/captions.txt` next to the caption so the user adds it when posting (then
+   lower the clip's original sound in TikTok's editor if needed). If the user has a
+   royalty-free or licensed audio file, `"sound_file"` (on the job or a clip, with
+   `"sound_at"` for its start second) uses it in place of the generated background track.
    Every clip ends with the account's sign-off, a 3 second 2016-YouTube-style outro: light
    rays spin up under a riser, the 3D handle (`@tantfa`) slams in on the drop with a white
    flash, shake, lens flare and sparks, "THANKS FOR WATCHING" pops above it, a red FOLLOW
@@ -139,6 +160,9 @@ the brief's checks that skill adds.
    (emoji removed, "vs" read as "versus") with that voice, save the audio to
    `src/<id>-vo.mp3` and set `"voiceover_file"` on the clip before rendering (about 50
    credits a take). `"voiceover": false` turns it off.
+   The finished file is mastered loud, like top clip pages: a gentle compressor lifts quiet
+   talk, then two-pass loudness normalization sets it to -9 LUFS with a -1 dBTP peak limit.
+   "make them louder/quieter": set `"loudness"` (for example -8 or -12); `false` turns it off.
    Each clip's still comes from a different clip of the same streamer in the job
    (`"still_from"`, `"still_at"` change which frame).
 6. **Check one result** (grab a frame at about 6 seconds, and one from the last 2 seconds to see
