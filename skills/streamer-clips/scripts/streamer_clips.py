@@ -29,8 +29,9 @@ job.json fields per clip (edit freely before render):
 Options in job.json: "max_seconds" (shorten each clip to its most active stretch of this
 length; "start"/"end" on a clip override it), "captions": false (no caption box),
 "music": false (no background track, the clip's own sound only), "video_zoom" (punch-in on wide
-footage, default 1.3), "caption_top" (px from the top to the caption, default 250), "video_max_height" (default 920), "video_offset" (extra px above the clip, default 80), "still": false (no still),
-"still_width" / "still_height" (the still's box, default 420 x 300: small, under the clip).
+footage, default 1.3), "caption_top" (px from the top to the caption, default 340), "video_max_height" (default 700;
+the clip always fills the width), "video_offset" (extra px above the clip, default 40), "still": false (no still),
+"still_width" / "still_height" (the still's box, default 620 x 400, under the clip).
 The caption and background track cover only the clip; the outro plays clean, with its own sound, "outro_sound": false (mute the
 outros), "music_volume" (default 0.25), "font" (a .ttf/.otf path; default the
 TikTok Sans file in ../fonts if present, else the ai-clipping-skill Poppins, else Pillow's).
@@ -44,9 +45,9 @@ import argparse, glob, json, os, shutil, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 1080, 1920
 SAFE_BOTTOM = 1640           # TikTok's caption, buttons and nav bar cover the area below this
-CAPTION_TOP = 250            # well below TikTok's top tabs
-VIDEO_MAX_H = 920           # the clip itself stays the main element
-VIDEO_OFFSET = 80           # extra space between the caption and the clip, so the clip sits a bit lower
+CAPTION_TOP = 340            # well below TikTok's top tabs
+VIDEO_MAX_H = 700           # the clip itself stays the main element
+VIDEO_OFFSET = 40           # extra space between the caption and the clip, so the clip sits a bit lower
 
 
 def die(msg):
@@ -409,19 +410,19 @@ def render(job_path):
         # the clip is the main thing on screen: full width, punched in a little on wide footage
         # (the sides are trimmed, never squeezed), up to VIDEO_MAX_H tall
         zoom = float(job.get("video_zoom", 1.3 if cw > ch * 1.05 else 1.0))
-        sw = round(W * zoom / 2) * 2
-        vh = round(ch * sw / cw / 2) * 2
+        # always the full screen width; a tall clip is trimmed top and bottom (a bit more from the
+        # bottom, where faces rarely are), never narrowed
+        sw = round(W * max(1.0, zoom) / 2) * 2
+        sh_full = round(ch * sw / cw / 2) * 2
         maxh = int(job.get("video_max_height", VIDEO_MAX_H))
-        if vh > maxh:
-            vh = maxh
-            sw = max(2, round(cw * vh / ch / 2) * 2)
-        vw = min(sw, W)
+        vh = min(sh_full, maxh)
+        vw = W
         stop = vtop + vh + 10
         room = SAFE_BOTTOM - stop
         inputs = ["-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", src, "-i", os.path.join(tmp, "cap.png")]
         fc = ("[0:v]%s,split[a1][a2];[a1]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
-              "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,crop=%d:%d,setsar=1[fg];"
-              "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]" % (crop, W, H, W, H, sw, vh, vw, vh, vtop, cap_top))
+              "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,crop=%d:%d:(iw-ow)/2:(ih-oh)*0.35,setsar=1[fg];"
+              "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]" % (crop, W, H, W, H, sw, sh_full, vw, vh, vtop, cap_top))
         last = "b2"
         sid = c.get("still_from") or c["id"]
         if room > 140 and sid in byid and job.get("still", True):
@@ -432,7 +433,7 @@ def render(job_path):
             t = min(float(c.get("still_at", 5)), probe(ssrc)[2] - 0.5)
             sh(["ffmpeg", "-y", "-loglevel", "error", "-ss", str(max(0, t)), "-i", ssrc, "-frames:v", "1",
                 "-vf", "crop=%d:%d:%d:%d" % (sw, shh, sx, sy), raw])
-            cwid, chei = still_card(raw, int(job.get("still_width", 420)), min(int(job.get("still_height", 300)), room - 50), os.path.join(tmp, "still.png"))
+            cwid, chei = still_card(raw, int(job.get("still_width", 620)), min(int(job.get("still_height", 400)), room - 50), os.path.join(tmp, "still.png"))
             inputs += ["-i", os.path.join(tmp, "still.png")]
             fc += ";[b2][2:v]overlay=%d:%d[b3]" % ((W - cwid) // 2, stop + max(0, (room - chei) // 2))
             last = "b3"

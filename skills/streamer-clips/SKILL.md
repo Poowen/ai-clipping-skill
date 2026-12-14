@@ -67,9 +67,10 @@ the brief's checks that skill adds.
    ```bash
    python3 <skill>/scripts/streamer_clips.py render streamer-clips/<name>/job.json
    ```
-   The clip is the main element (full width, up to 920 px tall, a slight punch-in on wide
-   footage), set a little below the caption (`"video_offset"`, default 80 px). The caption starts
-   250 px from the top (`"caption_top"`). The still is a small card under it.
+   Default layout: the caption starts 340 px from the top (`"caption_top"`), the clip fills
+   the full screen width right under it (up to 700 px tall, `"video_max_height"`; taller clips
+   are trimmed top and bottom, never narrowed), and the still is a card up to 620 x 400 under
+   the clip (`"still_width"`, `"still_height"`).
    Each clip's still comes from a different clip of the same streamer in the job
    (`"still_from"`, `"still_at"` change which frame).
 6. **Check one result** (grab a frame at about 6 seconds) and hand the user the files in
