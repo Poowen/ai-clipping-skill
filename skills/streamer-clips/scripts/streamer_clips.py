@@ -214,15 +214,22 @@ def hls_get(u):
         return r.read()
 
 
-def hls_segments(m3u8):
-    """[(start, duration, url)] of an HLS media playlist."""
+def hls_segments(m3u8, with_init=False):
+    """[(start, duration, url)] of an HLS media playlist. with_init adds a fourth item: the
+    segment's init section (#EXT-X-MAP, used by fMP4 playlists such as Twitch's newer VODs)
+    or None."""
+    import re
     import urllib.parse
-    segs, t, d = [], 0.0, None
+    segs, t, d, init = [], 0.0, None, None
     for ln in hls_get(m3u8).decode("utf-8", "replace").splitlines():
-        if ln.startswith("#EXTINF:"):
+        if ln.startswith("#EXT-X-MAP:"):
+            m = re.search(r'URI="([^"]+)"', ln)
+            init = urllib.parse.urljoin(m3u8, m.group(1)) if m else None
+        elif ln.startswith("#EXTINF:"):
             d = float(ln[8:].split(",")[0])
         elif ln and not ln.startswith("#") and d is not None:
-            segs.append((t, d, urllib.parse.urljoin(m3u8, ln)))
+            u = urllib.parse.urljoin(m3u8, ln)
+            segs.append((t, d, u, init) if with_init else (t, d, u))
             t += d
             d = None
     return segs
@@ -245,14 +252,18 @@ def silent_seconds(path):
 
 def hls_section(m3u8, start, length, dst):
     """Cut [start, start+length] out of an HLS VOD by fetching only the segments it needs."""
-    segs = hls_segments(m3u8)
+    segs = hls_segments(m3u8, with_init=True)
     need = [x for x in segs if x[0] + x[1] > start - 1 and x[0] < start + length + 1]
     if not need:
         raise RuntimeError("no segments at %.0fs" % start)
     tmp = tempfile.mkdtemp()
-    ts = os.path.join(tmp, "part.ts")
+    ts = os.path.join(tmp, "part.mp4" if need[0][3] else "part.ts")
     with open(ts, "wb") as fh:
-        for _, _, u in need:
+        last_init = None
+        for _, _, u, init in need:
+            if init and init != last_init:     # fMP4: each run of segments needs its init section
+                fh.write(hls_get(init))
+                last_init = init
             fh.write(hls_get(u))
     sh(["ffmpeg", "-y", "-loglevel", "fatal", "-ss", "%.3f" % (start - need[0][0]), "-i", ts, "-t", "%.3f" % length,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-r", "30", "-c:a", "aac", "-b:a", "160k", dst])
