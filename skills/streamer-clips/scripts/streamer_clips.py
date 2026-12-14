@@ -49,7 +49,8 @@ stays in frame), "video_offset" (extra px above the clip, default 40), "still": 
 "still_width" / "still_height" (the still's box, default 620 x 400, under the clip).
 The caption and background track cover only the clip; the outro plays clean, with its own sound, "outro_sound": false (mute the
 outros), "streamer_outro": true (end every clip with a short moment of the same streamer from
-another of their clips; fetch sets it unless --outros or --no-outro), "outro_seconds" (default 2), "music_volume" (default 0.25), "font" (a .ttf/.otf path; default the
+another of their clips; fetch sets it unless --outros or --no-outro), "outro_seconds" (default 2), "music_volume" (default 0.25), "loudness" (LUFS of the finished file, default -9 with a
+-1 dBTP limit; false leaves the mix as it is), "font" (a .ttf/.otf path; default the
 TikTok Sans file in ../fonts if present, else the ai-clipping-skill Poppins, else Pillow's).
 
 Needs: ffmpeg, Pillow, numpy, yt-dlp (pip install yt-dlp pillow numpy). YouTube often answers
@@ -847,6 +848,30 @@ def append_outro(main, outro, out, keep_sound=True):
 
 # ---------- render ----------
 
+LOUDNESS = -9.0          # integrated LUFS of the finished file: phone-loud, like top clip pages
+TRUE_PEAK = -1.0         # dBTP ceiling, so the AAC encode and TikTok's re-encode don't clip
+
+
+def master_audio(path, target=LOUDNESS, peak=TRUE_PEAK):
+    """Make the finished file loud and even: a gentle compressor lifts quiet talk, then two-pass
+    loudnorm sets the whole file to `target` LUFS with a true-peak limit. Video is copied."""
+    import json as _json
+    pre = "acompressor=threshold=-22dB:ratio=3:attack=5:release=150:makeup=3"
+    ln = "loudnorm=I=%.1f:TP=%.1f:LRA=7" % (target, peak)
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-vn", "-af",
+                        pre + "," + ln + ":print_format=json", "-f", "null", "-"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    err = r.stderr
+    m = _json.loads(err[err.rindex("{"):err.rindex("}") + 1])
+    ln2 = (ln + ":measured_I=%s:measured_TP=%s:measured_LRA=%s:measured_thresh=%s:offset=%s:linear=true"
+           % (m["input_i"], m["input_tp"], m["input_lra"], m["input_thresh"], m["target_offset"]))
+    tmp = path + ".loud.mp4"
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-map", "0:v", "-map", "0:a", "-c:v", "copy",
+        "-af", pre + "," + ln2 + ",alimiter=limit=%.4f:level=false,aresample=44100" % (10 ** (peak / 20)),
+        "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", "-movflags", "+faststart", tmp])
+    os.replace(tmp, path)
+
+
 def render(job_path):
     from PIL import Image
     with open(job_path, encoding="utf-8") as fh:
@@ -1037,6 +1062,8 @@ def render(job_path):
                 os.replace(out, os.path.join(tmp, "nobrand.mp4"))
                 joined = os.path.join(tmp, "nobrand.mp4")
             append_outro(joined, card, out, keep_sound=True)
+        if job.get("loudness", LOUDNESS) is not False:
+            master_audio(out, float(job.get("loudness", LOUDNESS)))
         shutil.rmtree(tmp, ignore_errors=True)
         done.append(out)
         print("ok  " + out)

@@ -139,6 +139,9 @@ the brief's checks that skill adds.
    (emoji removed, "vs" read as "versus") with that voice, save the audio to
    `src/<id>-vo.mp3` and set `"voiceover_file"` on the clip before rendering (about 50
    credits a take). `"voiceover": false` turns it off.
+   The finished file is mastered loud, like top clip pages: a gentle compressor lifts quiet
+   talk, then two-pass loudness normalization sets it to -9 LUFS with a -1 dBTP peak limit.
+   "make them louder/quieter": set `"loudness"` (for example -8 or -12); `false` turns it off.
    Each clip's still comes from a different clip of the same streamer in the job
    (`"still_from"`, `"still_at"` change which frame).
 6. **Check one result** (grab a frame at about 6 seconds, and one from the last 2 seconds to see
