@@ -45,8 +45,11 @@ the brief's checks that skill adds.
    Options the user may ask for, in their words:
    - "make them shorter", "15 seconds": `--max-seconds 15` keeps each clip's most active
      stretch of that length (by speech energy). Without a number, use 15.
+   - By default every clip ends with a ~2 second moment of the same streamer, taken from another
+     of their clips in the job (its loudest stretch, usually laughing or yelling), with its own
+     sound. "no end clip": `--no-outro`.
    - "add one of these videos at the end": put the end videos in a folder and pass
-     `--outros <folder>`. Clip 1 gets the first file, clip 2 the second, and so on.
+     `--outros <folder>` instead. Clip 1 gets the first file, clip 2 the second, and so on.
      `--mute-outros` drops the end videos' own sound. The caption and background track stay on the clip
      part only; the end video plays clean.
    - "no caption": `--no-captions` (then skip step 4).
@@ -56,24 +59,32 @@ the brief's checks that skill adds.
 3. **Check the crops.** Open `contact-sheet.jpg`. The red box must hold only the real video: no
    blurred border and none of the old clipper caption. If a box includes caption text, or a
    caption is burned into the video, move `"crop": [w, h, x, y]` in `job.json` to exclude it.
+   Don't crop into the action to dodge an old caption that only shows for the first second or
+   two: keep the full crop and set `"start"` past the caption instead.
    If a clip can't be cropped clean (for example a split-screen with the caption across the
    middle), set `"skip": true` and say so in your reply.
 4. **Write the captions** (unless `--no-captions`). Look at a frame or two of each clip and read its title and
    description in `job.json`. Write one caption per clip into `"caption"`: specific to what
-   happens in that clip, a little random and funny, lowercase, under about 12 words, ending with
-   " 😭🔥". Good: "barber took 'a little off the top' VERY personally 😭🔥". Too generic:
-   "this is crazy 😭🔥". Don't state things about the person as fact that the clip doesn't show.
+   happens in that clip, wild and out of pocket (unhinged comparisons, absurd exaggeration,
+   chaotic narrator energy), lowercase, under about 14 words, ending with " 😭🔥".
+   Good: "barber took 'a little off the top' as a personal vendetta 😭🔥", "bro swung like
+   the gloves were on backwards and his rent was due 😭🔥". Too generic: "this is crazy 😭🔥".
+   Too tame: "he went to the gym 😭🔥". Keep it a roast of the moment, never slurs, sexual
+   remarks or attacks on anyone's looks, race or body, and don't state things about anyone as
+   fact that the clip doesn't show.
 5. **Render:**
    ```bash
    python3 <skill>/scripts/streamer_clips.py render streamer-clips/<name>/job.json
    ```
    Default layout: the caption starts 340 px from the top (`"caption_top"`), the clip fills
-   the full screen width right under it (up to 700 px tall, `"video_max_height"`; taller clips
-   are trimmed top and bottom, never narrowed), and the still is a card up to 620 x 400 under
+   the full screen width right under it (700 px tall, `"video_max_height"`; a taller clip grows
+   up to 860 px and loses at most 20% of its height, `"max_trim"`; past that it is narrowed over
+   the blurred background rather than cut, so what happens stays in frame), and the still is a card up to 620 x 400 under
    the clip (`"still_width"`, `"still_height"`).
    Each clip's still comes from a different clip of the same streamer in the job
    (`"still_from"`, `"still_at"` change which frame).
-6. **Check one result** (grab a frame at about 6 seconds) and hand the user the files in
+6. **Check one result** (grab a frame at about 6 seconds, and one from the last 2 seconds to see
+   the end moment; if it isn't funny, set `"outro_from"` / `"outro_at"` and render again) and hand the user the files in
    `out/`, with each caption. Say which links failed and why.
 
 ## Rules

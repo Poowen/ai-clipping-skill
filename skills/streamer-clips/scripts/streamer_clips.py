@@ -25,15 +25,20 @@ job.json fields per clip (edit freely before render):
   "still_from": id of the clip whose frame becomes the still (default: the next clip),
   "still_at": seconds into that clip (default 5), "skip": true to leave a clip out.
   "start" / "end": seconds to use from the source (default: the whole clip, or see max_seconds),
-  "outro": a video file played after the clip (scaled and cropped to 1080x1920).
+  "outro": a video file played after the clip (scaled and cropped to 1080x1920), or "streamer".
+  "outro_from" / "outro_at": which clip and second the streamer end moment comes from (default:
+  another clip of the job, its loudest stretch, which is usually laughing or yelling).
 Options in job.json: "max_seconds" (shorten each clip to its most active stretch of this
 length; "start"/"end" on a clip override it), "captions": false (no caption box),
 "music": false (no background track, the clip's own sound only), "video_zoom" (punch-in on wide
-footage, default 1.3), "caption_top" (px from the top to the caption, default 340), "video_max_height" (default 700;
-the clip always fills the width), "video_offset" (extra px above the clip, default 40), "still": false (no still),
+footage, default 1.3), "caption_top" (px from the top to the caption, default 340), "video_max_height" (default 700),
+"video_grow_height" (default 860: a tall clip grows up to this before it is trimmed), "max_trim" (default 0.2: the most
+of a clip's height that may be cut; past it the clip is narrowed over the blurred background instead, so the action
+stays in frame), "video_offset" (extra px above the clip, default 40), "still": false (no still),
 "still_width" / "still_height" (the still's box, default 620 x 400, under the clip).
 The caption and background track cover only the clip; the outro plays clean, with its own sound, "outro_sound": false (mute the
-outros), "music_volume" (default 0.25), "font" (a .ttf/.otf path; default the
+outros), "streamer_outro": true (end every clip with a short moment of the same streamer from
+another of their clips; fetch sets it unless --outros or --no-outro), "outro_seconds" (default 2), "music_volume" (default 0.25), "font" (a .ttf/.otf path; default the
 TikTok Sans file in ../fonts if present, else the ai-clipping-skill Poppins, else Pillow's).
 
 Needs: ffmpeg, Pillow, numpy, yt-dlp (pip install yt-dlp pillow numpy). YouTube often answers
@@ -47,6 +52,9 @@ W, H = 1080, 1920
 SAFE_BOTTOM = 1640           # TikTok's caption, buttons and nav bar cover the area below this
 CAPTION_TOP = 340            # well below TikTok's top tabs
 VIDEO_MAX_H = 700           # the clip itself stays the main element
+VIDEO_GROW_H = 860          # a tall clip may grow up to this height (the still shrinks) before it gets trimmed
+MAX_TRIM = 0.20             # never cut more than this share of a clip's height; past it the clip is narrowed
+                            # and the sides show the blurred background, so the action stays in frame
 VIDEO_OFFSET = 40           # extra space between the caption and the clip, so the clip sits a bit lower
 
 
@@ -119,19 +127,152 @@ def detect_crop(path):
     return [w, hh, 0, y0]
 
 
+
+# ---------- raw stream VODs (Kick, Twitch) ----------
+
+def vod_page(u):
+    """A channel link becomes its past-broadcasts page; a VOD link stays as it is."""
+    import re
+    m = re.match(r"https?://(www\.)?kick\.com/([^/?#]+)/?$", u)
+    if m:
+        return "https://kick.com/%s/videos" % m.group(2)
+    m = re.match(r"https?://(www\.)?twitch\.tv/([^/?#]+)/?$", u)
+    if m and m.group(2) != "videos":
+        return "https://www.twitch.tv/%s/videos?filter=archives" % m.group(2)
+    return u
+
+
+def ytdlp_json(u, flat=False, end=None):
+    cmd = ["yt-dlp", "--no-warnings", "-J"] + (["--flat-playlist"] if flat else []) + \
+          (["--playlist-end", str(end)] if end else []) + [u]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr.strip().splitlines() or ["unknown error"])[-1])
+    return json.loads(r.stdout)
+
+
+def energy_track(path, step=0.5):
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", path, "-vn", "-ac", "1", "-ar", "8000",
+                          "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    a = np.frombuffer(raw, dtype=np.int16).astype(float)
+    n = int(8000 * step)
+    k = len(a) // n
+    return np.sqrt(np.mean(a[:k * n].reshape(k, n) ** 2, axis=1)) if k else np.zeros(0)
+
+
+def pick_moments(e, count, length, step=0.5, skip_start=120, skip_end=30, gap=90):
+    """Start times of the `count` best `length`-second windows: the stretches that are loudest
+    compared with the stream's level around them (yelling, laughing, a crowd going off),
+    at least `gap` seconds apart."""
+    import numpy as np
+    n = max(1, int(length / step))
+    if len(e) <= n:
+        return [0.0]
+    win = np.convolve(e, np.ones(n) / n, mode="valid")
+    ctx = int(90 / step)
+    base = np.array([np.median(e[max(0, i - ctx):i + n + ctx]) for i in range(0, len(win))])
+    score = win * (win / (base + 1e-6))
+    lo, hi = int(skip_start / step), len(win) - int(skip_end / step)
+    if hi - lo < n:
+        lo, hi = 0, len(win)
+    picks = []
+    for i in np.argsort(score[lo:hi])[::-1] + lo:
+        t = i * step
+        if all(abs(t - p) >= gap for p in picks):
+            picks.append(t)
+        if len(picks) >= count:
+            break
+    return sorted(picks)
+
+
+def hls_section(m3u8, start, length, dst):
+    """Cut [start, start+length] out of an HLS VOD by fetching only the segments it needs."""
+    import urllib.parse, urllib.request
+    def get(u):
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read()
+    lines = get(m3u8).decode("utf-8", "replace").splitlines()
+    segs, t, d = [], 0.0, None
+    for ln in lines:
+        if ln.startswith("#EXTINF:"):
+            d = float(ln[8:].split(",")[0])
+        elif ln and not ln.startswith("#") and d is not None:
+            segs.append((t, d, urllib.parse.urljoin(m3u8, ln)))
+            t += d
+            d = None
+    need = [x for x in segs if x[0] + x[1] > start - 1 and x[0] < start + length + 1]
+    if not need:
+        raise RuntimeError("no segments at %.0fs" % start)
+    tmp = tempfile.mkdtemp()
+    ts = os.path.join(tmp, "part.ts")
+    with open(ts, "wb") as fh:
+        for _, _, u in need:
+            fh.write(get(u))
+    sh(["ffmpeg", "-y", "-loglevel", "fatal", "-ss", "%.3f" % (start - need[0][0]), "-i", ts, "-t", "%.3f" % length,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-r", "30", "-c:a", "aac", "-b:a", "160k", dst])
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def fetch_vods(urls, out, count, length, max_height=1080):
+    """Best moments straight from the streamer's own past broadcasts: list the newest VOD (or use
+    the VOD link given), scan a low-quality copy's audio for the loudest moments, then fetch only
+    those stretches in good quality."""
+    os.makedirs(os.path.join(out, "src"), exist_ok=True)
+    clips, failed = [], []
+    for u in urls:
+        try:
+            page = vod_page(u)
+            if page != u or "/videos?" in page or page.rstrip("/").endswith("/videos"):
+                lst = ytdlp_json(page, flat=True, end=3)
+                ents = [x for x in (lst.get("entries") or []) if x and x.get("url")]
+                if not ents:
+                    raise RuntimeError("no past broadcasts on " + page)
+                vod = ents[0]["url"].split("#")[0]
+            else:
+                vod = u
+            info = ytdlp_json(vod)
+            fmts = [f for f in info.get("formats", []) if f.get("vcodec") != "none" and f.get("height")]
+            if not fmts:
+                raise RuntimeError("no video formats")
+            low = min(fmts, key=lambda f: f["height"])
+            good = max([f for f in fmts if f["height"] <= max_height] or fmts, key=lambda f: (f["height"], f.get("tbr") or 0))
+            tmp = tempfile.mkdtemp()
+            lowf = os.path.join(tmp, "low.mp4")
+            print("scanning %s (%s, %d min) ..." % (info.get("title") or vod, info.get("uploader") or "",
+                                                    int((info.get("duration") or 0) / 60)))
+            sh(["yt-dlp", "-q", "--no-warnings", "-N", "8", "-f", low["format_id"], "-o", lowf, vod])
+            starts = pick_moments(energy_track(lowf), count, length)
+            shutil.rmtree(tmp, ignore_errors=True)
+            vid = str(info.get("id"))
+            for st in starts:
+                cid = "%s-%d" % (vid[:12], int(st))
+                dst = os.path.abspath(os.path.join(out, "src", cid + ".mp4"))
+                hls_section(good["url"], st, length, dst)
+                hms = "%d:%02d:%02d" % (st // 3600, st % 3600 // 60, st % 60)
+                clips.append({"id": cid, "file": dst, "title": "%s @ %s" % (info.get("title") or "", hms),
+                              "description": "", "uploader": info.get("uploader") or "",
+                              "date": info.get("upload_date") or "", "url": vod, "vod_at": round(st, 1)})
+                print("  moment at %s -> %s" % (hms, dst))
+        except Exception as ex:
+            failed.append(u)
+            print("could not use VOD %s: %s" % (u, ex), file=sys.stderr)
+    return clips, failed
+
 # ---------- fetch ----------
 
-def fetch(urls, out, count, opts=None):
+def fetch(urls, out, count, opts=None, clips=None):
     if not shutil.which("yt-dlp"):
         die("yt-dlp is missing: pip install yt-dlp")
     os.makedirs(os.path.join(out, "src"), exist_ok=True)
-    clips = []
+    clips = list(clips or [])
     for u in urls:
         if os.path.exists(u):
             dst = os.path.join(out, "src", os.path.basename(u))
             if os.path.abspath(u) != os.path.abspath(dst):
                 shutil.copy(u, dst)
-            clips.append({"id": os.path.splitext(os.path.basename(u))[0], "file": dst, "title": "", "description": "", "url": u})
+            clips.append({"id": os.path.splitext(os.path.basename(u))[0], "file": os.path.abspath(dst), "title": "", "description": "", "url": u})
             continue
         cmd = ["yt-dlp", "--no-warnings", "-f", "mp4/best", "--playlist-end", str(count),
                "-o", os.path.join(out, "src", "%(id)s.%(ext)s"), "--print-json", "--no-simulate", u]
@@ -143,7 +284,7 @@ def fetch(urls, out, count, opts=None):
                 continue
             f = info.get("_filename") or info.get("filename")
             if f and os.path.exists(f):
-                clips.append({"id": str(info.get("id")), "file": f, "title": info.get("title") or "",
+                clips.append({"id": str(info.get("id")), "file": os.path.abspath(f), "title": info.get("title") or "",
                               "description": (info.get("description") or "")[:400],
                               "uploader": info.get("uploader") or info.get("channel") or "",
                               "date": info.get("upload_date") or "", "url": info.get("webpage_url") or u})
@@ -162,6 +303,8 @@ def fetch(urls, out, count, opts=None):
         c["still_at"] = 5
     opts = opts or {}
     job = {"music_volume": 0.25, "clips": clips}
+    if any("vod_at" in c for c in clips):
+        job["video_zoom"] = 1.0           # raw stream footage: show the whole frame, no punch-in
     if opts.get("max_seconds"):
         job["max_seconds"] = opts["max_seconds"]
     if opts.get("no_captions"):
@@ -177,6 +320,9 @@ def fetch(urls, out, count, opts=None):
             c["outro"] = os.path.abspath(files[i % len(files)])
         if opts.get("mute_outros"):
             job["outro_sound"] = False
+    elif not opts.get("no_outro"):
+        job["streamer_outro"] = True
+        job["outro_seconds"] = 2
     path = os.path.join(out, "job.json")
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(job, fh, indent=2, ensure_ascii=False)
@@ -349,6 +495,52 @@ def loudest_window(path, dur, length):
     return float(np.argmax(sums)) / 2
 
 
+def loudest_window_avoiding(path, length, avoid=None):
+    """Like loudest_window, but skips a [start, end] stretch already used in the main clip."""
+    import numpy as np
+    _, _, dur = probe(path)
+    if not has_audio(path) or dur <= length:
+        return 0.0
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", path, "-vn", "-ac", "1", "-ar", "8000",
+                          "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    a = np.frombuffer(raw, dtype=np.int16).astype(float)
+    step = 2000                                   # a quarter second
+    e = np.array([np.sqrt(np.mean(a[i:i + step] ** 2)) for i in range(0, max(1, len(a) - step), step)])
+    n = max(1, int(length * 4))
+    if len(e) <= n:
+        return 0.0
+    sums = np.convolve(e, np.ones(n), mode="valid")
+    if avoid:
+        for i in range(len(sums)):
+            t0, t1 = i / 4.0, i / 4.0 + length
+            if t0 < avoid[1] and t1 > avoid[0]:
+                sums[i] = -1
+    if sums.max() < 0:
+        return 0.0
+    return float(np.argmax(sums)) / 4
+
+
+def streamer_outro(src, crop, at, secs, out):
+    """A short moment of the same streamer as a full-screen end card: the cropped clip fills the
+    width over a blurred copy of itself, with its own sound. Real footage only."""
+    cw, ch, cx, cy = crop
+    fc = ("[0:v]crop=%d:%d:%d:%d,split[a1][a2];[a1]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
+          "boxblur=30:2,eq=brightness=-0.08[bg];[a2]%s,setsar=1[fg];"
+          "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v]"
+          % (cw, ch, cx, cy, W, H, W, H,
+             # wide footage is punched in to a big centre box so faces read on a phone
+             "scale=-2:820,crop=min(iw\\,%d):820" % W if cw > ch else
+             "scale=%d:%d:force_original_aspect_ratio=decrease" % (W, H)))
+    ins = ["-ss", "%.3f" % at, "-t", "%.3f" % secs, "-i", src]
+    if has_audio(src):
+        amap = ["-map", "0:a"]
+    else:
+        ins += ["-f", "lavfi", "-t", "%.3f" % secs, "-i", "anullsrc=r=44100:cl=stereo"]
+        amap = ["-map", "1:a"]
+    sh(["ffmpeg", "-y", "-loglevel", "error"] + ins + ["-filter_complex", fc, "-map", "[v]"] + amap +
+       ["-c:v", "libx264", "-preset", "medium", "-crf", "21", "-c:a", "aac", "-ar", "44100", "-ac", "2", out])
+
+
 def append_outro(main, outro, out, keep_sound=True):
     """Scale the outro to 1080x1920 (cropping, never stretching) and play it after the clip."""
     _, _, od = probe(outro)
@@ -410,13 +602,28 @@ def render(job_path):
         # the clip is the main thing on screen: full width, punched in a little on wide footage
         # (the sides are trimmed, never squeezed), up to VIDEO_MAX_H tall
         zoom = float(job.get("video_zoom", 1.3 if cw > ch * 1.05 else 1.0))
-        # always the full screen width; a tall clip is trimmed top and bottom (a bit more from the
-        # bottom, where faces rarely are), never narrowed
+        # full screen width when it fits. A tall clip first grows (up to video_grow_height, the
+        # still gets smaller), then loses at most max_trim of its height top and bottom (a bit
+        # more from the bottom, where faces rarely are). If that is still not enough, the clip is
+        # narrowed instead of cut further, with the blurred copy filling the sides, so what
+        # happens in the clip stays visible.
         sw = round(W * max(1.0, zoom) / 2) * 2
         sh_full = round(ch * sw / cw / 2) * 2
         maxh = int(job.get("video_max_height", VIDEO_MAX_H))
-        vh = min(sh_full, maxh)
-        vw = W
+        growh = max(maxh, int(job.get("video_grow_height", VIDEO_GROW_H)))
+        max_trim = min(0.9, max(0.0, float(job.get("max_trim", MAX_TRIM))))
+        if zoom > 1.0:
+            # wide footage punched in: the sides are trimmed by the zoom already
+            vh, vw = min(sh_full, maxh), W
+        elif sh_full <= maxh:
+            vh, vw = sh_full, W
+        elif sh_full * (1 - max_trim) <= growh:
+            vh, vw = min(sh_full, growh), W
+        else:
+            vh = growh
+            sh_full = round(growh / (1 - max_trim) / 2) * 2
+            sw = round(cw * sh_full / ch / 2) * 2
+            vw = sw
         stop = vtop + vh + 10
         room = SAFE_BOTTOM - stop
         inputs = ["-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", src, "-i", os.path.join(tmp, "cap.png")]
@@ -454,6 +661,21 @@ def render(job_path):
             fc += ";[%d:a]volume=%.3f[a]" % (mi, vol)
         out = os.path.join(outdir, "%s.mp4" % c["id"])
         outro = c.get("outro")
+        if outro == "streamer" or (not outro and job.get("streamer_outro")):
+            # a funny ~2 s moment of the same streamer from another of their clips: the loudest
+            # stretch (laughing, yelling) unless "outro_from" / "outro_at" say otherwise
+            real = [x for x in job["clips"] if x["id"] != c["id"] and not x.get("skip")]
+            pick = byid.get(c.get("outro_from")) if c.get("outro_from") else None
+            if pick is None:
+                k = [x["id"] for x in job["clips"] if not x.get("skip")].index(c["id"])
+                pick = real[(k + 1) % len(real)] if real else c
+            osrc = pick["file"] if os.path.isabs(pick["file"]) else os.path.join(base, pick["file"])
+            secs = float(job.get("outro_seconds", 2))
+            avoid = c["used"] if pick is c else None
+            oat = float(c["outro_at"]) if "outro_at" in c else loudest_window_avoiding(osrc, secs, avoid)
+            c["outro_used"] = [pick["id"], round(oat, 2)]
+            outro = os.path.join(tmp, "outro.mp4")
+            streamer_outro(osrc, pick["crop"], oat, secs, outro)
         main = os.path.join(tmp, "main.mp4") if outro else out
         sh(["ffmpeg", "-y", "-loglevel", "error"] + inputs + ["-filter_complex", fc, "-map", "[%s]" % last,
             "-map", "[a]", "-r", "30", "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p",
@@ -471,7 +693,7 @@ def render(job_path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("fetch", "run"):
+    for name in ("fetch", "run", "vod"):
         p = sub.add_parser(name)
         p.add_argument("urls", nargs="+")
         p.add_argument("--out", required=True)
@@ -479,16 +701,33 @@ def main():
         p.add_argument("--max-seconds", type=float, help="shorten each clip to its most active stretch of this length")
         p.add_argument("--outros", help="folder of end videos; clip 1 gets the first, clip 2 the second, ...")
         p.add_argument("--mute-outros", action="store_true", help="drop the outros' own sound")
+        p.add_argument("--no-outro", action="store_true", help="no end clip (default: a 2 s moment of the same streamer)")
         p.add_argument("--no-captions", action="store_true", help="no caption box on the clips")
         p.add_argument("--no-music", action="store_true", help="no background track, the clip's own sound only")
+        if name == "vod":
+            p.add_argument("--fallback", nargs="*", default=[],
+                           help="clip links (e.g. the streamer's TikTok) used when no VOD works")
     p = sub.add_parser("render")
     p.add_argument("job")
     a = ap.parse_args()
     opts = {}
     if a.cmd != "render":
         opts = {"max_seconds": a.max_seconds, "outros": a.outros, "mute_outros": a.mute_outros,
-                "no_captions": a.no_captions, "no_music": a.no_music}
-    if a.cmd == "fetch":
+                "no_captions": a.no_captions, "no_music": a.no_music, "no_outro": a.no_outro}
+    if a.cmd == "vod":
+        if not shutil.which("yt-dlp"):
+            die("yt-dlp is missing: pip install yt-dlp")
+        length = a.max_seconds or 15.0
+        clips, failed = fetch_vods(a.urls, a.out, a.count, length)
+        if not clips and a.fallback:
+            print("no VOD worked; falling back to " + " ".join(a.fallback))
+            fetch(a.fallback, a.out, a.count, opts)
+        elif not clips:
+            die("no VOD worked; pass --fallback with the streamer's clip links")
+        else:
+            opts["max_seconds"] = None        # the moments are already cut to length
+            fetch([], a.out, a.count, opts, clips=clips)
+    elif a.cmd == "fetch":
         fetch(a.urls, a.out, a.count, opts)
     elif a.cmd == "render":
         render(a.job)
