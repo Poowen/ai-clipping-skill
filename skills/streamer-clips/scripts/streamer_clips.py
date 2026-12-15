@@ -15,8 +15,8 @@ fetch: downloads each link (a video, or a channel/profile page, of which the new
   check the crops and read what each clip is about before writing captions.
 render: for every clip in job.json that has a caption, writes DIR/out/<id>.mp4 at 1080x1920:
   a blurred, darkened copy of the clip behind everything, the caption at the top in TikTok's
-  native caption style (black text on white rounded boxes), the cropped clip under it, a still
-  of the same creator below it (a real frame from another clip in the same job, never generated),
+  native caption style (black text on white rounded boxes) just under TikTok's top tabs, and the
+  cropped clip right under it, filling most of the screen (no still under it unless "still": true),
   and a soft original background pad mixed quietly under the clip's own audio.
   Nothing is posted anywhere.
 
@@ -42,10 +42,11 @@ a ready audio file, otherwise ELEVENLABS_API_KEY is used; "voice_id", "voiceover
 handle on a coloured pill, a tagline and a synthesized sound logo), "brand": {"handle",
 "tagline" ("{streamer}" is filled in), "kicker", "color", "text_color", "seconds"} (also read
 from ~/.streamer-clips-brand.json, so the handle is set once), "streamer" (name on the card), "video_zoom" (punch-in on wide
-footage, default 1.3), "caption_top" (px from the top to the caption, default 340), "video_max_height" (default 700),
+footage, default 1.3), "caption_top" (px from the top to the caption, default 250; 340 with a still), "video_max_height" (default 700 with a still,
+1200 without), "video_bottom" (no still: lowest px the clip may reach, default 1680),
 "video_grow_height" (default 860: a tall clip grows up to this before it is trimmed), "max_trim" (default 0.2: the most
 of a clip's height that may be cut; past it the clip is narrowed over the blurred background instead, so the action
-stays in frame), "video_offset" (extra px above the clip, default 40), "still": true (a still of the
+stays in frame), "video_offset" (extra px above the clip, default 0; 40 with a still), "still": true (a still of the
 streamer under a smaller clip; default off: the clip fills the space, BIG_H px tall),
 "focus_x" on a clip (0 left .. 1 right, default 0.5) picks which part of punched-in wide footage
 stays in frame. "still_width" / "still_height" (the still's box, default 620 x 400, under the clip).
@@ -64,13 +65,16 @@ import argparse, glob, json, os, shutil, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 1080, 1920
 SAFE_BOTTOM = 1640           # TikTok's caption, buttons and nav bar cover the area below this
-CAPTION_TOP = 340            # well below TikTok's top tabs
+CAPTION_TOP = 340            # well below TikTok's top tabs (layout with a still)
+CAPTION_TOP_BIG = 250        # no still: just under TikTok's top tabs, so the clip gets the room
 VIDEO_MAX_H = 700           # the clip itself stays the main element
 VIDEO_GROW_H = 860          # a tall clip may grow up to this height (the still shrinks) before it gets trimmed
 MAX_TRIM = 0.20             # never cut more than this share of a clip's height; past it the clip is narrowed
                             # and the sides show the blurred background, so the action stays in frame
-BIG_H = 1000               # no still (the default): the clip is the main thing, this tall at full width
+BIG_H = 1200               # no still (the default): the clip fills most of the screen, this tall at full width
+BIG_BOTTOM = 1680          # no still: the clip may run this far down (TikTok's caption overlays the lower edge a little)
 VIDEO_OFFSET = 40           # extra space between the caption and the clip, so the clip sits a bit lower
+VIDEO_OFFSET_BIG = 0        # no still: the clip sits right under the caption, like clip pages do
 
 
 def die(msg):
@@ -760,7 +764,7 @@ def make_voiceover(text, path, voice=VO_VOICE, model="eleven_v3"):
 
 BRAND_DEFAULTS = {"handle": "@tantfa", "tagline": "follow for daily {streamer} clips 😭",
                   "kicker": "THANKS FOR WATCHING", "style": "epic", "color": "#FFE03A",
-                  "text_color": "#111111", "seconds": 3.0}
+                  "text_color": "#111111", "seconds": 4.5}
 
 
 def brand_settings(job):
@@ -849,7 +853,7 @@ def brand_card(prev, b, streamer, job, out):
                  getattr(text_font(job), "path", None)]
         fp = next((f for f in fonts if f and os.path.exists(f)), None)
         render_epic_outro(still, out, handle=b["handle"], tagline=tag, kicker=b.get("kicker") or "",
-                          font_path=fp, tagline_png=tagpng if tag else None, secs=float(b.get("seconds", 3.0)))
+                          font_path=fp, tagline_png=tagpng if tag else None, secs=float(b.get("seconds", 4.5)))
         shutil.rmtree(tmp, ignore_errors=True)
         return
     brand_badge(b, streamer, job, badge)
@@ -939,24 +943,24 @@ def render(job_path):
         else:
             dur = full - start
         c["used"] = [round(start, 2), round(start + dur, 2)]
-        cap_top = int(job.get("caption_top", CAPTION_TOP))
+        use_still = bool(job.get("still", False))
+        cap_top = int(job.get("caption_top", CAPTION_TOP if use_still else CAPTION_TOP_BIG))
         if use_caps:
             cap_h = caption_card(c["caption"], job, os.path.join(tmp, "cap.png"))
             vtop = cap_top + cap_h + 20
         else:
             Image.new("RGBA", (2, 2), (0, 0, 0, 0)).save(os.path.join(tmp, "cap.png"))
             vtop = 260
-        vtop += int(job.get("video_offset", VIDEO_OFFSET))
+        vtop += int(job.get("video_offset", VIDEO_OFFSET if use_still else VIDEO_OFFSET_BIG))
         # the clip is the main thing on screen: full width, punched in a little on wide footage
         # (the sides are trimmed, never squeezed), up to VIDEO_MAX_H tall
-        use_still = bool(job.get("still", False))
         if use_still:
             zoom = float(job.get("video_zoom", 1.3 if cw > ch * 1.05 else 1.0))
             maxh_default, growh_default = VIDEO_MAX_H, VIDEO_GROW_H
         else:
             # no still: the clip takes the whole space under the caption. Wide footage is punched
             # in until it is BIG_H tall (the sides are trimmed evenly, never squeezed)
-            maxh_default = min(int(job.get("video_max_height", BIG_H)), SAFE_BOTTOM - vtop)
+            maxh_default = min(int(job.get("video_max_height", BIG_H)), int(job.get("video_bottom", BIG_BOTTOM)) - vtop)
             growh_default = maxh_default
             fill = max(1.0, maxh_default * cw / ch / W) if cw > ch * 1.05 else 1.0
             zoom = max(fill, float(job.get("video_zoom", 1.0)))
