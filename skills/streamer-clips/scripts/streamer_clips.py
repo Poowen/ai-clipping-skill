@@ -888,6 +888,72 @@ def append_outro(main, outro, out, keep_sound=True):
 
 # ---------- render ----------
 
+def asset(job, key, names):
+    """A media file the user keeps outside this public repo (an outro video, a sound effect):
+    job.json or ~/.streamer-clips-brand.json can name it under `key`; otherwise the first of
+    `names` found in $STREAMER_CLIPS_ASSETS, ~/.streamer-clips-assets or the skill's assets/ is used."""
+    b = brand_settings(job)
+    p = job.get(key) or b.get(key)
+    if p:
+        p = os.path.expanduser(p)
+        if os.path.exists(p):
+            return p
+        print("  %s %s not found" % (key, p), file=sys.stderr)
+    dirs = [os.environ.get("STREAMER_CLIPS_ASSETS"), os.path.join(os.path.expanduser("~"), ".streamer-clips-assets"),
+            os.path.join(HERE, "..", "assets")]
+    for d in dirs:
+        for n in names:
+            if d and os.path.exists(os.path.join(d, n)):
+                return os.path.join(d, n)
+    return None
+
+
+def prep_weird_sfx(src, out):
+    """The "something strange just happened" hit (the user's vine boom): leading silence cut,
+    at most 2.5 s, as a wav."""
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-vn", "-af",
+        "silenceremove=start_periods=1:start_threshold=-45dB,atrim=0:2.5,afade=t=out:st=2.2:d=0.3",
+        "-ar", "44100", "-ac", "2", out])
+    return out
+
+
+def video_outro(src, last_frame_src, out, job):
+    """The user's own outro video in place of the generated sign-off: fitted to the 1080 px width
+    over a blurred copy of the clip's last frame (a 16:9 template is never cropped), with its own
+    sound. "outro_video_zoom" > 1 punches in (cutting the sides) to fill more of the frame, and
+    "outro_video_cut" = [x, y, w, h] (in the template's pixels) blanks out a box with the blurred
+    background, for a name baked into the template."""
+    tmp = tempfile.mkdtemp()
+    still = os.path.join(tmp, "last.png")
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-sseof", "-0.1", "-i", last_frame_src, "-frames:v", "1", "-update", "1", still])
+    b = brand_settings(job)
+    zoom = max(1.0, float(job.get("outro_video_zoom", b.get("outro_video_zoom", 1.0))))
+    cut = job.get("outro_video_cut", b.get("outro_video_cut"))
+    vw, vh, vd = probe(src)
+    sw = round(W * zoom / 2) * 2
+    shh = round(vh * sw / vw / 2) * 2
+    fg = "[1:v]fps=30,"
+    if cut:
+        x, y, w, h = [int(v) for v in cut]
+        fg += "split[s1][s2];[s2]crop=%d:%d:%d:%d,boxblur=20:3[cb];[s1][cb]overlay=%d:%d," % (w, h, x, y, x, y)
+    fg += "scale=%d:%d,crop=%d:%d,setsar=1[fg]" % (sw, shh, min(W, sw), min(shh, H))
+    # background: the template itself, filled to 9:16, blurred and darkened, so its colour flashes
+    # light up the whole screen (the clip's last frame stays underneath where the template is black)
+    fc = ("[0:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,boxblur=30:2,eq=brightness=-0.35,"
+          "setsar=1,fps=30,format=gbrp[still];[1:v]fps=30,split[tv][tb];[tb]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
+          "boxblur=40:3,eq=brightness=-0.05:saturation=1.3,setsar=1,format=gbrp[tbg];[still][tbg]blend=all_mode=screen:shortest=1[bg];"
+          "%s;[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p[v]" % (W, H, W, H, W, H, W, H, fg.replace("[1:v]fps=30,", "[tv]")))
+    audio = ["-map", "1:a"] if has_audio(src) else []
+    if not audio:
+        fc += ";anullsrc=r=44100:cl=stereo,atrim=0:%.2f[sa]" % vd
+        audio = ["-map", "[sa]"]
+    secs = float(job.get("outro_video_seconds", b.get("outro_video_seconds", vd)))
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-t", "%.2f" % secs, "-i", still, "-t", "%.2f" % secs, "-i", src,
+        "-filter_complex", fc, "-map", "[v]"] + audio + ["-t", "%.2f" % secs, "-c:v", "libx264", "-preset", "medium",
+        "-crf", "20", "-c:a", "aac", "-ar", "44100", "-ac", "2", out])
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
 LOUDNESS = -9.0          # integrated LUFS of the finished file: phone-loud, like top clip pages
 TRUE_PEAK = -1.0         # dBTP ceiling, so the AAC encode and TikTok's re-encode don't clip
 
@@ -991,7 +1057,9 @@ def render(job_path):
         use_fx = job.get("fx", True) and c.get("fx", True)
         peak = None
         if use_fx:
-            peak = float(c["fx_at"]) if "fx_at" in c else peak_time(src, start, dur)
+            weird0 = c.get("weird_at")
+            weird0 = weird0[0] if isinstance(weird0, list) and weird0 else weird0
+            peak = float(c["fx_at"]) if "fx_at" in c else (float(weird0) if weird0 is not None else peak_time(src, start, dur))
             c["fx_peak"] = None if peak is None else round(peak, 2)
         inputs = ["-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", src, "-i", os.path.join(tmp, "cap.png")]
         fc = ("[0:v]%s,split[a1][a2];[a1]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
@@ -1063,11 +1131,25 @@ def render(job_path):
             amlabel = "am2"
         else:
             amlabel = "am"
+        # the user's "something strange just happened" sound (vine boom): on every clip, at
+        # "weird_at" (a second or a list of seconds the agent picked for the strangest or most
+        # random moment), else on the reaction peak, else 40% in. It replaces the synthesized boom.
+        weird_src = asset(job, "weird_sfx", ("weird.wav", "weird.mp3", "weird.mp4", "vine-boom.wav", "vine-boom.mp3", "vine-boom.mp4"))
+        weird_times = []
+        if weird_src and job.get("weird", True) and c.get("weird", True):
+            wa = c.get("weird_at")
+            weird_times = [float(x) for x in (wa if isinstance(wa, list) else [wa])] if wa is not None else \
+                [peak if peak is not None else dur * 0.4]
+            weird_times = [x for x in weird_times if 0 <= x < dur - 0.2] or [dur * 0.4]
+            c["weird_used"] = [round(x, 2) for x in weird_times]
         if use_fx:
             # whoosh on the open, boom on the reaction peak
             wh, bo = os.path.join(tmp, "whoosh.wav"), os.path.join(tmp, "boom.wav")
             sfx_whoosh(wh)
             sfx_boom(bo)
+            if weird_times:
+                prep_weird_sfx(weird_src, bo)
+                peak = weird_times[0]
             wi = sum(1 for x in inputs if x == "-i")
             inputs += ["-i", wh, "-i", bo]
             parts = ["[%d:a]volume=0.8[sw]" % wi]
@@ -1078,15 +1160,18 @@ def render(job_path):
                 parts.append("[%d:a]adelay=%d|%d,volume=%.2f[sb]" % (wi + 1, ms, ms, float(job.get("sfx_volume", 0.9))))
                 mix += "[sb]"
                 n = 3
-            extra = [list(x) for x in c.get("sfx", [])]
+            extra = [list(x) for x in c.get("sfx", [])] + [["weird", x] for x in weird_times[1:]]
             if peak is not None and peak > 1.2 and job.get("riser", True):
                 extra.append(["riser", peak - 0.9])
             for k, (name, at) in enumerate(extra):
-                if name not in SFX or not 0 <= float(at) < dur:
+                if name == "weird":
+                    f = prep_weird_sfx(weird_src, os.path.join(tmp, "weird%d.wav" % k))
+                elif name not in SFX or not 0 <= float(at) < dur:
                     print("  unknown sound or time %r on %s, skipped" % ([name, at], c["id"]), file=sys.stderr)
                     continue
-                f = os.path.join(tmp, "sfx%d.wav" % k)
-                SFX[name](f)
+                else:
+                    f = os.path.join(tmp, "sfx%d.wav" % k)
+                    SFX[name](f)
                 xi = sum(1 for x in inputs if x == "-i")
                 inputs += ["-i", f]
                 ms = int(float(at) * 1000)
@@ -1094,6 +1179,16 @@ def render(job_path):
                 mix += "[sx%d]" % k
                 n += 1
             fc += ";" + ";".join(parts) + ";%samix=inputs=%d:duration=first:normalize=0[a]" % (mix, n)
+        elif weird_times:
+            parts, mix = [], "[%s]" % amlabel
+            for k, at in enumerate(weird_times):
+                f = prep_weird_sfx(weird_src, os.path.join(tmp, "weird%d.wav" % k))
+                xi = sum(1 for x in inputs if x == "-i")
+                inputs += ["-i", f]
+                ms = int(at * 1000)
+                parts.append("[%d:a]adelay=%d|%d,volume=%.2f[wx%d]" % (xi, ms, ms, float(job.get("sfx_volume", 0.9)), k))
+                mix += "[wx%d]" % k
+            fc += ";" + ";".join(parts) + ";%samix=inputs=%d:duration=first:normalize=0[a]" % (mix, len(weird_times) + 1)
         else:
             fc += ";[%s]anull[a]" % amlabel
         out = os.path.join(outdir, "%s.mp4" % c["id"])
@@ -1144,7 +1239,12 @@ def render(job_path):
             # the account's sign-off after everything else
             card = os.path.join(tmp, "brand.mp4")
             streamer = job.get("streamer") or c.get("uploader") or ""
-            brand_card(joined, brand_settings(job), streamer, job, card)
+            ov = asset(job, "outro_video", ("outro.mp4", "outro.mov"))
+            if ov:
+                # the user's own outro video (default when one is set up), else the generated card
+                video_outro(ov, joined, card, job)
+            else:
+                brand_card(joined, brand_settings(job), streamer, job, card)
             if joined == out:
                 os.replace(out, os.path.join(tmp, "nobrand.mp4"))
                 joined = os.path.join(tmp, "nobrand.mp4")
