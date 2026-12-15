@@ -702,7 +702,7 @@ def fx_video(vw, vh, peak):
     return "fps=30,zoompan=z='%s':x='%s':y='%s':d=1:s=%dx%d:fps=30" % (z, x, y, vw, vh)
 
 
-def streamer_outro(src, crop, at, secs, out, whoosh=None):
+def streamer_outro(src, crop, at, secs, out, whoosh=None, fill=False):
     """A short moment of the same streamer as a full-screen end card: the cropped clip fills the
     width over a blurred copy of itself, with its own sound. Real footage only."""
     cw, ch, cx, cy = crop
@@ -710,8 +710,9 @@ def streamer_outro(src, crop, at, secs, out, whoosh=None):
           "boxblur=30:2,eq=brightness=-0.08[bg];[a2]%s,setsar=1[fg];"
           "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v]"
           % (cw, ch, cx, cy, W, H, W, H,
-             # wide footage is punched in to a big centre box so faces read on a phone
-             "scale=-2:820,crop=min(iw\\,%d):820" % W if cw > ch else
+             # the whole picture fits (the user wants nothing cut off); fill=True punches wide
+             # footage in to a big centre box instead
+             "scale=-2:820,crop=min(iw\\,%d):820" % W if (cw > ch and fill) else
              "scale=%d:%d:force_original_aspect_ratio=decrease" % (W, H)))
     ins = ["-ss", "%.3f" % at, "-t", "%.3f" % secs, "-i", src]
     if has_audio(src):
@@ -1010,6 +1011,8 @@ def render(job_path):
             dur = full - start
         c["used"] = [round(start, 2), round(start + dur, 2)]
         use_still = bool(job.get("still", False))
+        fill_frame = bool(c.get("fill_frame", job.get("fill_frame", False)))
+        whole = not use_still and not fill_frame
         cap_top = int(job.get("caption_top", CAPTION_TOP if use_still else CAPTION_TOP_BIG))
         if use_caps:
             cap_h = caption_card(c["caption"], job, os.path.join(tmp, "cap.png"))
@@ -1024,12 +1027,17 @@ def render(job_path):
             zoom = float(job.get("video_zoom", 1.3 if cw > ch * 1.05 else 1.0))
             maxh_default, growh_default = VIDEO_MAX_H, VIDEO_GROW_H
         else:
-            # no still: the clip takes the whole space under the caption. Wide footage is punched
-            # in until it is BIG_H tall (the sides are trimmed evenly, never squeezed)
+            # no still. Default ("whole_frame", the user's call): the WHOLE picture stays in, nothing
+            # is cropped off; wide footage fits the full width (smaller on screen, blurred copy above
+            # and below) and a tall clip is narrowed rather than trimmed. "fill_frame": true on the
+            # job or a clip punches wide footage in until it is BIG_H tall instead (sides trimmed).
             maxh_default = min(int(job.get("video_max_height", BIG_H)), int(job.get("video_bottom", BIG_BOTTOM)) - vtop)
             growh_default = maxh_default
-            fill = max(1.0, maxh_default * cw / ch / W) if cw > ch * 1.05 else 1.0
-            zoom = max(fill, float(job.get("video_zoom", 1.0)))
+            if fill_frame:
+                fill = max(1.0, maxh_default * cw / ch / W) if cw > ch * 1.05 else 1.0
+                zoom = max(fill, float(job.get("video_zoom", 1.0)))
+            else:
+                zoom = 1.0
         # full screen width when it fits. A tall clip first grows (up to video_grow_height, the
         # still gets smaller), then loses at most max_trim of its height top and bottom (a bit
         # more from the bottom, where faces rarely are). If that is still not enough, the clip is
@@ -1039,7 +1047,7 @@ def render(job_path):
         sh_full = round(ch * sw / cw / 2) * 2
         maxh = int(job.get("video_max_height", maxh_default)) if use_still else maxh_default
         growh = max(maxh, int(job.get("video_grow_height", growh_default)))
-        max_trim = min(0.9, max(0.0, float(job.get("max_trim", MAX_TRIM))))
+        max_trim = min(0.9, max(0.0, float(job.get("max_trim", 0.0 if whole else MAX_TRIM))))
         if zoom > 1.0:
             # wide footage punched in: the sides are trimmed by the zoom already
             vh, vw = min(sh_full, maxh), W
@@ -1052,6 +1060,13 @@ def render(job_path):
             sh_full = round(growh / (1 - max_trim) / 2) * 2
             sw = round(cw * sh_full / ch / 2) * 2
             vw = sw
+        if whole and "caption_top" not in job:
+            # a smaller, whole-frame clip: centre the caption + clip block a little above the middle
+            # (where clip pages put it) instead of leaving it hanging under the top tabs
+            block = (vtop - cap_top) + vh
+            shift = max(0, int((H - block) / 2 - 90) - cap_top)
+            cap_top += shift
+            vtop += shift
         stop = vtop + vh + 10
         room = SAFE_BOTTOM - stop
         use_fx = job.get("fx", True) and c.get("fx", True)
@@ -1211,7 +1226,7 @@ def render(job_path):
             if use_fx:
                 wh2 = os.path.join(tmp, "whoosh2.wav")
                 sfx_whoosh(wh2)
-            streamer_outro(osrc, pick["crop"], oat, secs, outro, whoosh=wh2)
+            streamer_outro(osrc, pick["crop"], oat, secs, outro, whoosh=wh2, fill=bool(job.get("fill_frame", False)))
         main = os.path.join(tmp, "main.mp4") if (outro or c.get("montage") or (job.get("brand_card", True) and c.get("brand_card", True))) else out
         sh(["ffmpeg", "-y", "-loglevel", "error"] + inputs + ["-filter_complex", fc, "-map", "[%s]" % last,
             "-map", "[a]", "-r", "30", "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p",
@@ -1226,7 +1241,7 @@ def render(job_path):
             mc = byid[mid]
             msrc = mc["file"] if os.path.isabs(mc["file"]) else os.path.join(base, mc["file"])
             piece, nxt = os.path.join(tmp, "m%d.mp4" % k), os.path.join(tmp, "mm%d.mp4" % k)
-            streamer_outro(msrc, mc["crop"], mat, msecs, piece)
+            streamer_outro(msrc, mc["crop"], mat, msecs, piece, fill=bool(job.get("fill_frame", False)))
             append_outro(main, piece, nxt, keep_sound=True)
             main = nxt
         if outro:

@@ -112,12 +112,15 @@ the brief's checks that skill adds.
    ```bash
    python3 <skill>/scripts/streamer_clips.py render streamer-clips/<name>/job.json
    ```
-   Default layout (matches big clip pages such as @clippedbydk): a blurred, darkened copy of
-   the clip fills the background, the caption sits in TikTok's white-box style just under the
-   top tabs (250 px, `"caption_top"`), and the clip takes up most of the screen right under it:
-   full width and up to 1200 px tall (`"video_max_height"`), running down to 1680 px
-   (`"video_bottom"`). There is no still picture under the clip. Wide stream footage is punched in to fill that box; the sides are
-   trimmed evenly. If the action is off-centre, set `"focus_x"` on that clip (0 keeps the left
+   Default layout (the user's call: everything in the picture beats a bigger clip): a blurred,
+   darkened copy of the clip fills the background, the caption sits in TikTok's white-box style
+   right above the clip, and the clip shows the WHOLE frame, nothing cropped off. Wide stream
+   footage fits the full width (about 600 px tall for 16:9), and the caption + clip block sits a
+   little above the middle of the screen. A tall clip is narrowed instead of trimmed. End
+   moments and montage cuts show the whole frame too. There is no still picture under the clip.
+   `"fill_frame": true` (on the job or one clip) brings back the punched-in look instead: the
+   clip up to 1200 px tall (`"video_max_height"`), down to 1680 px (`"video_bottom"`), sides
+   trimmed evenly; with it, if the action is off-centre, set `"focus_x"` on that clip (0 keeps the left
    side, 1 the right, default 0.5) after looking at a frame. `"still": true` brings back the
    older layout with a smaller clip and a still of the streamer under it (`"still_width"`,
    `"still_height"`, `"still_from"`, `"still_at"`).
