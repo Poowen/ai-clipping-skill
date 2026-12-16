@@ -1,0 +1,1 @@
+Microsoft Fluent Emoji (3D style), MIT licensed: https://github.com/microsoft/fluentui-emoji . Files are named by codepoint (via the @lobehub/fluent-emoji-3d npm package, also MIT). Others are fetched on demand into ~/.cache/streamer-clips/fluent-emoji-3d.
