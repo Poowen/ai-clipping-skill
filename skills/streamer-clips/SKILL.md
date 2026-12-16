@@ -164,13 +164,20 @@ the brief's checks that skill adds.
    `python3 <skill>/scripts/streamer_clips.py brand --handle @name` (also `--tagline`,
    `--kicker`); `"brand": {"style": "clean"}` gives the simpler pill card, and
    `"brand_card": false` leaves it off. Set `"streamer"` to the name the tagline should use.
+   **Captions:** CapCut's trending look by default (`"caption_style": "capcut"`): big heavy
+   white text (Poppins ExtraBold, `"caption_size"` 64) with a thick black outline and a soft
+   shadow, no box, popping in over the first 0.2 s (`"caption_pop": false` keeps it still).
+   `"caption_style": "box"` brings back TikTok's white-box look. Emoji are Microsoft's 3D Fluent
+   emoji (MIT; the user's pick as the closest free look to Apple's, whose emoji art is licensed
+   for Apple devices only, so never use Apple's). Common ones are in `assets/emoji`; others are
+   fetched once from npm into `~/.cache/streamer-clips`.
    **The vine boom on every clip:** a vine boom plays at least once in every clip, on the
    strangest or most random moment (someone does something weird, an awkward silence, a random
    cut-in). Watch the clip and set `"weird_at"` on it (seconds into the clip, or a list for more
    than one hit); the first one also replaces the peak boom. Without it the boom goes on the
    reaction peak, else 40% in. It replaces the synthesized boom; `"weird": false` on a clip or
    the job leaves it off, and `"weird_sfx"` points at another sound. There are two vine booms
-   the user picked (`assets/weird.wav`, `assets/weird2.wav`); clips take turns, and
+   the user picked (`assets/weird.wav`, low boom only: the user had its high-pitched part filtered out; `assets/weird2.wav`); clips take turns, and
    `"weird_sound": "vine_boom"` or `"vine_boom2"` on a clip picks one.
    **"GET OUT":** `assets/get-out.wav` (the meme shout) goes on a moment where someone says or
    does something so wild, cringe or out of pocket that the room wants them gone: add
@@ -184,7 +191,7 @@ the brief's checks that skill adds.
    `src/<id>-vo.mp3` and set `"voiceover_file"` on the clip before rendering (about 50
    credits a take). `"voiceover": false` turns it off.
    The finished file is mastered loud, like top clip pages: a gentle compressor lifts quiet
-   talk, then two-pass loudness normalization sets it to -9 LUFS with a -1 dBTP peak limit.
+   talk, then two-pass loudness normalization sets it to -8 LUFS (the user asked for a bit louder than -9) with a -1 dBTP peak limit.
    "make them louder/quieter": set `"loudness"` (for example -8 or -12); `false` turns it off.
    Each clip's still comes from a different clip of the same streamer in the job
    (`"still_from"`, `"still_at"` change which frame).

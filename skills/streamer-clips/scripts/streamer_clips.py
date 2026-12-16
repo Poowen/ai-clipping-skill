@@ -52,7 +52,7 @@ streamer under a smaller clip; default off: the clip fills the space, BIG_H px t
 stays in frame. "still_width" / "still_height" (the still's box, default 620 x 400, under the clip).
 The caption and background track cover only the clip; the outro plays clean, with its own sound, "outro_sound": false (mute the
 outros), "streamer_outro": true (end every clip with a short moment of the same streamer from
-another of their clips; fetch sets it unless --outros or --no-outro), "outro_seconds" (default 2), "music_volume" (default 0.25), "loudness" (LUFS of the finished file, default -9 with a
+another of their clips; fetch sets it unless --outros or --no-outro), "outro_seconds" (default 2), "music_volume" (default 0.25), "loudness" (LUFS of the finished file, default -8 with a
 -1 dBTP limit; false leaves the mix as it is), "font" (a .ttf/.otf path; default the
 TikTok Sans file in ../fonts if present, else the ai-clipping-skill Poppins, else Pillow's).
 
@@ -489,8 +489,46 @@ def text_font(job):
     return ImageFont.load_default(size=52)
 
 
+FLUENT_PKG = "https://registry.npmjs.org/@lobehub/fluent-emoji-3d/-/fluent-emoji-3d-1.1.0.tgz"
+
+
+def fluent_emoji(seq):
+    """Microsoft's 3D Fluent emoji (MIT; the user's pick, as close to Apple's look as a free set
+    gets; Apple's own emoji art is licensed for Apple devices only). Common caption emoji are
+    bundled in assets/emoji; any other one comes from the npm package, downloaded once into
+    ~/.cache/streamer-clips."""
+    from PIL import Image
+    code = "-".join("%x" % ord(c) for c in seq)
+    alt = "-".join("%x" % ord(c) for c in seq if c != "\ufe0f")
+    bundled = os.path.join(HERE, "..", "assets", "emoji")
+    cache = os.path.join(os.path.expanduser("~"), ".cache", "streamer-clips", "fluent-emoji-3d")
+    for d, ext in ((bundled, ".png"), (os.path.join(cache, "package", "assets"), ".webp")):
+        for k in (alt, code):
+            f = os.path.join(d, k + ext)
+            if os.path.exists(f):
+                return Image.open(f).convert("RGBA")
+    if not os.path.isdir(os.path.join(cache, "package")) and not os.environ.get("STREAMER_CLIPS_OFFLINE"):
+        try:
+            os.makedirs(cache, exist_ok=True)
+            tgz = os.path.join(cache, "pkg.tgz")
+            sh(["curl", "-sSfL", "-o", tgz, FLUENT_PKG])
+            sh(["tar", "xzf", tgz, "-C", cache])
+            os.remove(tgz)
+            return fluent_emoji(seq)
+        except Exception as e:
+            print("  could not fetch Fluent emoji (%s); using the system emoji font" % e, file=sys.stderr)
+    return None
+
+
 def draw_emoji(path, ch, size):
     from PIL import Image, ImageDraw, ImageFont
+    fe = fluent_emoji(ch)
+    if fe is not None:
+        bbox = fe.getbbox()
+        fe = fe.crop(bbox) if bbox else fe
+        return fe.resize((round(fe.width * size / fe.height), size), Image.LANCZOS)
+    if not path:
+        return None
     try:
         f = ImageFont.truetype(path, 109)       # color emoji fonts only come at their bitmap size
         im = Image.new("RGBA", (136, 128), (0, 0, 0, 0))
@@ -504,27 +542,49 @@ def draw_emoji(path, ch, size):
         return None
 
 
-def caption_card(text, job, out):
-    """TikTok's native caption look: each line on its own white rounded box, black text."""
-    from PIL import Image, ImageDraw
+CAPCUT_FONTS = [os.path.join(HERE, "..", "..", "ai-clipping-skill", "fonts", "Poppins-ExtraBold.ttf"),
+                os.path.join(HERE, "..", "fonts", "TikTokSans.ttf")]
+
+
+def caption_card(text, job, out, style=None):
+    """The caption as a transparent 1080 px wide image. "capcut" (the default, the user's pick):
+    CapCut's trending caption look, big heavy white text with a thick black outline and a soft
+    drop shadow, no box. "box": TikTok's native look, each line on its own white rounded box."""
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter
     for a, b in (("\u2192", "->"), ("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"'), ("\u2026", "...")):
         text = text.replace(a, b)     # the bundled font is a Latin subset without these
+    style = style or job.get("caption_style", "capcut")
+    capcut = style == "capcut"
     font = text_font(job)
+    if capcut and not job.get("font"):
+        fp = next((f for f in CAPCUT_FONTS if os.path.exists(f)), None)
+        if fp:
+            font = ImageFont.truetype(fp, int(job.get("caption_size", 64)))
     epath = emoji_font()
-    esize = 50
-    maxw, padx, pady, lh = 860, 20, 8, 70
+    esize = 62 if capcut else 50
+    maxw, padx, pady, lh = (900, 0, 0, 84) if capcut else (860, 20, 8, 70)
+    stroke = 9 if capcut else 0
 
     def tokens(s):
-        out, cur = [], ""
-        for ch in s:
-            if is_emoji(ch):
+        # whole emoji sequences (ZWJ joins, skin tones, variation selectors) stay together
+        out, cur, i = [], "", 0
+        while i < len(s):
+            ch = s[i]
+            if is_emoji(ch) and ch not in ("\ufe0f", "\u200d"):
                 if cur:
                     out.append(("t", cur))
                     cur = ""
-                if ch not in ("\ufe0f", "\u200d"):
-                    out.append(("e", ch))
-            else:
+                seq = ch
+                i += 1
+                while i < len(s) and (s[i] in ("\ufe0f", "\u200d") or 0x1F3FB <= ord(s[i]) <= 0x1F3FF
+                                      or seq.endswith("\u200d")):
+                    seq += s[i]
+                    i += 1
+                out.append(("e", seq))
+                continue
+            if ch not in ("\ufe0f", "\u200d"):
                 cur += ch
+            i += 1
         if cur:
             out.append(("t", cur))
         return out
@@ -543,22 +603,42 @@ def caption_card(text, job, out):
             cur = trial
     if cur:
         lines.append(cur)
-    hgt = len(lines) * lh + 20
+    hgt = len(lines) * lh + 20 + (16 if capcut else 0)
     im = Image.new("RGBA", (W, hgt), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
+    if capcut:
+        # soft shadow first, under the outlined text
+        sh_ = Image.new("RGBA", (W, hgt), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sh_)
+        for i, line in enumerate(lines):
+            toks = tokens(line)
+            x = (W - width(toks)) / 2
+            for k, v in toks:
+                if k == "t":
+                    sd.text((x + 4, 10 + i * lh + lh / 2 + 7), v, font=font, fill=(0, 0, 0, 170), anchor="lm",
+                            stroke_width=stroke, stroke_fill=(0, 0, 0, 170))
+                    x += font.getlength(v)
+                else:
+                    x += esize + 4
+        im.alpha_composite(sh_.filter(ImageFilter.GaussianBlur(6)))
     for i, line in enumerate(lines):
         toks = tokens(line)
         lw = width(toks)
         x0 = (W - lw) / 2
         y0 = 10 + i * lh
-        d.rounded_rectangle([x0 - padx, y0, x0 + lw + padx, y0 + lh - 2], radius=16, fill=(255, 255, 255, 255))
+        if not capcut:
+            d.rounded_rectangle([x0 - padx, y0, x0 + lw + padx, y0 + lh - 2], radius=16, fill=(255, 255, 255, 255))
         x = x0
         for k, v in toks:
             if k == "t":
-                d.text((x, y0 + lh / 2), v, font=font, fill=(0, 0, 0), anchor="lm")
+                if capcut:
+                    d.text((x, y0 + lh / 2), v, font=font, fill=(255, 255, 255), anchor="lm",
+                           stroke_width=stroke, stroke_fill=(0, 0, 0))
+                else:
+                    d.text((x, y0 + lh / 2), v, font=font, fill=(0, 0, 0), anchor="lm")
                 x += font.getlength(v)
             else:
-                e = draw_emoji(epath, v, esize) if epath else None
+                e = draw_emoji(epath, v, esize)
                 if e is not None:
                     im.alpha_composite(e, (int(x + 2), int(y0 + (lh - e.height) / 2)))
                 x += esize + 4
@@ -952,7 +1032,7 @@ def video_outro(src, last_frame_src, out, job):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
-LOUDNESS = -9.0          # integrated LUFS of the finished file: phone-loud, like top clip pages
+LOUDNESS = -8.0          # integrated LUFS of the finished file: phone-loud (the user asked for a bit louder than -9)
 TRUE_PEAK = -1.0         # dBTP ceiling, so the AAC encode and TikTok's re-encode don't clip
 
 
@@ -1016,6 +1096,7 @@ def render(job_path):
             vtop = cap_top + cap_h + 20
         else:
             Image.new("RGBA", (2, 2), (0, 0, 0, 0)).save(os.path.join(tmp, "cap.png"))
+            cap_h = 2
             vtop = 260
         vtop += int(job.get("video_offset", VIDEO_OFFSET if use_still else VIDEO_OFFSET_BIG))
         # the clip is the main thing on screen: full width, punched in a little on wide footage
@@ -1073,11 +1154,16 @@ def render(job_path):
             weird0 = weird0[0] if isinstance(weird0, list) and weird0 else weird0
             peak = float(c["fx_at"]) if "fx_at" in c else (float(weird0) if weird0 is not None else peak_time(src, start, dur))
             c["fx_peak"] = None if peak is None else round(peak, 2)
-        inputs = ["-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", src, "-i", os.path.join(tmp, "cap.png")]
+        # the caption pops in (70% -> 110% -> 100% in 0.22 s), like CapCut's "pop" text animation
+        pop = ("format=rgba,scale=w='trunc(iw*if(lt(t,0.12),0.7+0.4*t/0.12,if(lt(t,0.22),1.1-(t-0.12),1))/2)*2':"
+               "h=-2:eval=frame" if use_caps and job.get("caption_pop", True) else "format=rgba")
+        inputs = ["-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", src,
+                  "-loop", "1", "-framerate", "30", "-t", "%.3f" % dur, "-i", os.path.join(tmp, "cap.png")]
         fc = ("[0:v]%s,split[a1][a2];[a1]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
               "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,crop=%d:%d:(iw-ow)*%.3f:(ih-oh)*0.35,setsar=1%s[fg];"
-              "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]"
-              % (crop, W, H, W, H, sw, sh_full, vw, vh, min(1.0, max(0.0, float(c.get("focus_x", 0.5)))), "", vtop, cap_top))
+              "[bg][fg]overlay=(W-w)/2:%d[b1];[1:v]%s[cp];[b1][cp]overlay=(W-w)/2:%d-(h-%d)/2:eval=frame:shortest=1[b2]"
+              % (crop, W, H, W, H, sw, sh_full, vw, vh, min(1.0, max(0.0, float(c.get("focus_x", 0.5)))), "", vtop,
+                 pop, cap_top, cap_h))
         last = "b2"
         sid = c.get("still_from") or c["id"]
         if room > 140 and sid in byid and use_still:
