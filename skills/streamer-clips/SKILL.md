@@ -130,9 +130,9 @@ the brief's checks that skill adds.
    1 to 2 second cuts of other moments in the job, played right after the clip and before
    the end moment. Use it when the batch has a natural setup and payoff (he predicted it, then
    it happened; the reveal, then everyone's reaction).
-   Edit effects are on by default, the way top clip pages cut: a quick zoom-out in the first
-   half second (motion right away), then on the clip's loudest moment a snap zoom, a short
-   shake and a deep boom, plus a whoosh on the open and into the end moment. The sounds are
+   Sound effects are on by default: a deep boom on the clip's loudest moment, plus a whoosh on
+   the open and into the end moment. **No zoom and no shake:** the user removed them for good,
+   so the picture is never punched in, zoomed or shaken; don't add them back. The sounds are
    synthesized by the script, so they carry no rights; don't swap in ripped meme sounds. If
    the boom lands on the wrong beat, set `"fx_at"` (seconds into the clip) on that clip;
    `"fx": false` turns the effects off. A riser builds into the boom (`"riser": false` drops it).
@@ -149,9 +149,9 @@ the brief's checks that skill adds.
    lower the clip's original sound in TikTok's editor if needed). If the user has a
    royalty-free or licensed audio file, `"sound_file"` (on the job or a clip, with
    `"sound_at"` for its start second) uses it in place of the generated background track.
-   Every clip ends with the account's sign-off: by default the 15 second "THANKS FOR WATCHING /
-   LIKE / COMMENT / SUBSCRIBE" 3D outro template in `assets/outro.mp4` (the user picked it;
-   letterbox bars cut, H.264), fitted to the full width in the middle of the screen over a
+   Every clip ends with the account's sign-off: by default the 3D "THANKS FOR WATCHING ...
+   SUBSCRIBE" outro template in `assets/outro.mp4` (the user picked it; cut to 7.4 s at the
+   user's request: the THANKS FOR WATCHING reveal, then the SUBSCRIBE slam; letterbox bars cut, H.264), fitted to the full width in the middle of the screen over a
    blurred, colour-matched copy of itself, with its own sound and no handle or name on it.
    `"outro_video"` (job.json or `~/.streamer-clips-brand.json`) points at another outro video;
    `"outro_video_seconds"` shortens it, `"outro_video_zoom"` punches in, and
@@ -164,12 +164,18 @@ the brief's checks that skill adds.
    `python3 <skill>/scripts/streamer_clips.py brand --handle @name` (also `--tagline`,
    `--kicker`); `"brand": {"style": "clean"}` gives the simpler pill card, and
    `"brand_card": false` leaves it off. Set `"streamer"` to the name the tagline should use.
-   **The vine boom on every clip:** `assets/weird.wav` plays at least once in every clip, on the
+   **The vine boom on every clip:** a vine boom plays at least once in every clip, on the
    strangest or most random moment (someone does something weird, an awkward silence, a random
    cut-in). Watch the clip and set `"weird_at"` on it (seconds into the clip, or a list for more
-   than one hit); the zoom punch lands on the first one. Without it the boom goes on the
+   than one hit); the first one also replaces the peak boom. Without it the boom goes on the
    reaction peak, else 40% in. It replaces the synthesized boom; `"weird": false` on a clip or
-   the job leaves it off, and `"weird_sfx"` points at another sound.
+   the job leaves it off, and `"weird_sfx"` points at another sound. There are two vine booms
+   the user picked (`assets/weird.wav`, `assets/weird2.wav`); clips take turns, and
+   `"weird_sound": "vine_boom"` or `"vine_boom2"` on a clip picks one.
+   **"GET OUT":** `assets/get-out.wav` (the meme shout) goes on a moment where someone says or
+   does something so wild, cringe or out of pocket that the room wants them gone: add
+   `["get_out", <second>]` to that clip's `"sfx"` list. Use it when such a moment exists, not
+   on every clip. `"vine_boom"` / `"vine_boom2"` work in `"sfx"` too for extra hits.
    The caption is also read aloud from the first frame in a funny stock voice (ElevenLabs
    "Goofy Cartoon Kid", voice id `BRruTxiLM2nszrcCIpz1`; never a clone of a real person),
    without the emoji, while the clip ducks under it. With `ELEVENLABS_API_KEY` set, render

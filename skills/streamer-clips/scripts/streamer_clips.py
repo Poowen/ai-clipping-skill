@@ -31,9 +31,9 @@ job.json fields per clip (edit freely before render):
   another clip of the job, its loudest stretch, which is usually laughing or yelling).
 Options in job.json: "max_seconds" (shorten each clip to its most active stretch of this
 length; "start"/"end" on a clip override it), "captions": false (no caption box),
-"music": false (no background track, the clip's own sound only), "fx": false (no edit effects;
-default on: a quick zoom-out in the first half second, a snap zoom with a short shake and a
-synthesized boom on the clip's loudest moment, a whoosh on the open and into the end moment;
+"music": false (no background track, the clip's own sound only), "fx": false (no sound
+effects; default on: a boom on the clip's loudest moment, a whoosh on the open and into the end
+moment. The picture is never zoomed or shaken: the user turned those off for good;
 "fx_at" on a clip sets the boom's second, "sfx_volume" its level, default 0.9),
 "voiceover": false (no read-out; default on: the caption, without emoji, read aloud from the
 first frame in a funny stock voice while the clip ducks under it; per clip "voiceover_file" gives
@@ -692,16 +692,6 @@ def peak_time(src, start, dur):
     return max(0.0, (a + int(np.argmax(w))) * 0.25 - start - 0.1)
 
 
-def fx_video(vw, vh, peak):
-    """Punch-in edit on the clip: a quick zoom-out over the first half second (motion right
-    away), then a snap zoom with a short shake on the reaction peak."""
-    pf = int(round(peak * 30)) if peak is not None else -1000
-    z = "1+0.12*max(0,1-in/15)+0.22*between(in,%d,%d)" % (pf, pf + 27)
-    x = "iw/2-iw/zoom/2+14*sin(in*2.3)*between(in,%d,%d)" % (pf, pf + 10)
-    y = "ih/2-ih/zoom/2+9*cos(in*2.9)*between(in,%d,%d)" % (pf, pf + 10)
-    return "fps=30,zoompan=z='%s':x='%s':y='%s':d=1:s=%dx%d:fps=30" % (z, x, y, vw, vh)
-
-
 def streamer_outro(src, crop, at, secs, out, whoosh=None, fill=False):
     """A short moment of the same streamer as a full-screen end card: the cropped clip fills the
     width over a blurred copy of itself, with its own sound. Real footage only."""
@@ -893,8 +883,8 @@ def asset(job, key, names):
     """A media file the user keeps outside this public repo (an outro video, a sound effect):
     job.json or ~/.streamer-clips-brand.json can name it under `key`; otherwise the first of
     `names` found in $STREAMER_CLIPS_ASSETS, ~/.streamer-clips-assets or the skill's assets/ is used."""
-    b = brand_settings(job)
-    p = job.get(key) or b.get(key)
+    b = brand_settings(job) if key else {}
+    p = (job.get(key) or b.get(key)) if key else None
     if p:
         p = os.path.expanduser(p)
         if os.path.exists(p):
@@ -907,6 +897,13 @@ def asset(job, key, names):
             if d and os.path.exists(os.path.join(d, n)):
                 return os.path.join(d, n)
     return None
+
+
+# meme sounds the user supplied (YouTube sound-effect uploads), kept in assets/; use them by name
+# in a clip's "sfx" list. vine_boom / vine_boom2: something strange or random just happened.
+# get_out: someone says or does something so wild / cringe the room wants them gone.
+MEME_ASSETS = {"vine_boom": ("weird.wav", "vine-boom.wav"), "vine_boom2": ("weird2.wav",),
+               "get_out": ("get-out.wav",)}
 
 
 def prep_weird_sfx(src, out):
@@ -1080,7 +1077,7 @@ def render(job_path):
         fc = ("[0:v]%s,split[a1][a2];[a1]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
               "boxblur=30:2,eq=brightness=-0.08[bg];[a2]scale=%d:%d,crop=%d:%d:(iw-ow)*%.3f:(ih-oh)*0.35,setsar=1%s[fg];"
               "[bg][fg]overlay=(W-w)/2:%d[b1];[b1][1:v]overlay=0:%d[b2]"
-              % (crop, W, H, W, H, sw, sh_full, vw, vh, min(1.0, max(0.0, float(c.get("focus_x", 0.5)))), ("," + fx_video(vw, vh, peak)) if use_fx else "", vtop, cap_top))
+              % (crop, W, H, W, H, sw, sh_full, vw, vh, min(1.0, max(0.0, float(c.get("focus_x", 0.5)))), "", vtop, cap_top))
         last = "b2"
         sid = c.get("still_from") or c["id"]
         if room > 140 and sid in byid and use_still:
@@ -1149,7 +1146,11 @@ def render(job_path):
         # the user's "something strange just happened" sound (vine boom): on every clip, at
         # "weird_at" (a second or a list of seconds the agent picked for the strangest or most
         # random moment), else on the reaction peak, else 40% in. It replaces the synthesized boom.
-        weird_src = asset(job, "weird_sfx", ("weird.wav", "weird.mp3", "weird.mp4", "vine-boom.wav", "vine-boom.mp3", "vine-boom.mp4"))
+        # two vine booms the user picked: clips take turns so a batch doesn't repeat one sound
+        ci = [x["id"] for x in job["clips"]].index(c["id"])
+        variant = c.get("weird_sound") or ("vine_boom2" if ci % 2 else "vine_boom")
+        weird_src = asset(job, "weird_sfx", ()) or asset({}, "", MEME_ASSETS.get(variant, MEME_ASSETS["vine_boom"])) \
+            or asset({}, "", MEME_ASSETS["vine_boom"])
         weird_times = []
         if weird_src and job.get("weird", True) and c.get("weird", True):
             wa = c.get("weird_at")
@@ -1181,6 +1182,9 @@ def render(job_path):
             for k, (name, at) in enumerate(extra):
                 if name == "weird":
                     f = prep_weird_sfx(weird_src, os.path.join(tmp, "weird%d.wav" % k))
+                elif name in MEME_ASSETS and asset({}, "", MEME_ASSETS[name]) and 0 <= float(at) < dur:
+                    # the user's own meme sounds (vine booms, "GET OUT") from assets/
+                    f = prep_weird_sfx(asset({}, "", MEME_ASSETS[name]), os.path.join(tmp, "meme%d.wav" % k))
                 elif name not in SFX or not 0 <= float(at) < dur:
                     print("  unknown sound or time %r on %s, skipped" % ([name, at], c["id"]), file=sys.stderr)
                     continue

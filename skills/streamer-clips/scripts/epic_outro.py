@@ -7,7 +7,7 @@ in it is a template or a song someone else owns.
 Timeline (default 4.5 s at 30 fps), the way intro/outro templates looked in 2016:
   0.00  warp-speed star streaks rush out of the last frame while a riser builds and the picture
         pushes in
-  0.70  THE DROP: white flash, double shockwave ring, screen shake, an air-horn blast, the 3D
+  0.70  THE DROP: white flash, double shockwave ring, an air-horn blast, the 3D
         handle slams in with an anamorphic light streak, a lens-flare sweep and a burst of sparks;
         light rays spin behind it and a wobble-bass beat starts
   1.05  "THANKS FOR WATCHING" slides in over the handle, with RGB-split glitch hits on the beat
@@ -467,14 +467,11 @@ def render_epic_outro(bg_png, out_mp4, handle="@yourhandle", tagline="", kicker=
             press = any(0 <= t - tc < 0.1 for tc in (T_CLICK, T_BELL))
             cimg = cursor.resize((int(cursor.width * 0.85), int(cursor.height * 0.85))) if press else cursor
             frame.alpha_composite(cimg, (int(px), int(py)))
-        # white flash and screen shake on the drop
+        # white flash and RGB split on the drop (no shake)
         if 0 <= th < 0.28:
             frame.alpha_composite(Image.new("RGBA", (W, H), (255, 255, 255, int(235 * (1 - th / 0.28) ** 2))))
         arr = np.asarray(frame.convert("RGB"))
         if 0 <= th < 0.35:
-            amp = 30 * (1 - th / 0.35)
-            dx, dy = int(amp * math.sin(th * 95)), int(amp * math.cos(th * 77))
-            arr = np.roll(np.roll(arr, dy, axis=0), dx, axis=1)
             arr = _rgb_split(arr, int(14 * (1 - th / 0.35)), grng)
         # glitch hits on the beat
         for g in glitches:
